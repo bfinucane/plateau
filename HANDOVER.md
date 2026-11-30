@@ -13,7 +13,7 @@ below was measured, not remembered.
 
 | | |
 |---|---|
-| Commits | 69 total; see the final line for the current HEAD |
+| Commits | 70 total; takeover `bda39ab` + docs follow-up; tree clean |
 | Source | 77 files in `src/`, ~31,000 lines |
 | Unit tests | **919 checks**, 27 suites, all passing |
 | Browser tests | **543 checks**, 15 harnesses, all passing; `verify-join` is conditional (38 checks) |
@@ -1132,11 +1132,11 @@ product behaviours behind. Rerunning the suite exposed them; all are fixed.
 
 Evidence: unit **919 / 27**, typecheck clean; browser **543 checks in 15 harnesses**
 (`verify-join` skipped with its reason); `verify-engine` 10 public checks + 1 auth skip
-(33 with credentials); bundle `index-8-qsMNaR.js`. Live 5180 serves that bundle; it
-must be **restarted** for the server-side date fix. The shared engine still reports
-`month_key` as `string` (the saved database has no date role), so the operator's
-`.date month_key month` + `.save` remains the root fix; until then the new fallback
-computes the buckets instead of nulling them.
+(33 with credentials); bundle `index-8-qsMNaR.js`; committed `bda39ab`. Live 5180
+serves that bundle; it must be **restarted** for the server-side date fix. The shared
+engine still reports `month_key` as `string` (the saved database has no date role), so
+the operator's `.date month_key month` + `.save` remains the root fix; until then the
+new fallback computes the buckets instead of nulling them.
 
 ---
 
@@ -1249,7 +1249,7 @@ is worth showing.
 
 ## 11. Provenance
 
-69 commits in total. The last forty-seven are this session; the earlier 22 are the work of
-earlier sessions and are described by their commit messages, which
-record what went wrong as well as what was built — including four test mistakes and one
-place where a fix was worse than the bug.
+70 commits in total. The latest two are the 2026-11-30 takeover (code `bda39ab` plus
+this docs follow-up); the history before it is described by earlier sessions' commit
+messages, which record what went wrong as well as what was built — including four test
+mistakes and one place where a fix was worse than the bug.
