@@ -21,6 +21,8 @@ const APP_URL = process.argv[2] ?? 'http://127.0.0.1:5189/';
 const CHROME = process.argv[3] ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const OUT_DIR = resolve(process.argv[4] ?? '.tmp');
 const ENGINE = process.argv[5] ?? 'http://127.0.0.1:8080';
+const USER = process.env.PLATEAU_ENGINE_USER;
+const PASSWORD = process.env.PLATEAU_ENGINE_PASSWORD;
 const PORT = 9247;
 const PROFILE = resolve(OUT_DIR, 'cdp-join');
 
@@ -47,6 +49,21 @@ try {
 
 if (!engineCapabilities?.supportsJoin) {
   console.log(`\nSKIPPED: the engine at ${ENGINE} reports supportsJoin=${engineCapabilities?.supportsJoin}`);
+  process.exit(0);
+}
+
+/*
+ * The join fixture is a SEEDED catalogue (`Sales` + `RegionAttr` with a `Manager`
+ * attribute), not the shared demo model. It is only reachable on an engine this
+ * run can sign in to; without credentials the dialog would stop at the sign-in
+ * gate, so skip with that reason instead of reporting 30 misleading failures.
+ */
+if (engineCapabilities?.authRequired && (!USER || !PASSWORD)) {
+  console.log(
+    `\nSKIPPED: the engine at ${ENGINE} requires a sign-in and no credentials were supplied. ` +
+      'Set PLATEAU_ENGINE_USER / PLATEAU_ENGINE_PASSWORD and point the 5th argument at an ' +
+      'engine seeded with Sales + RegionAttr (the shared model has no attribute cubes).',
+  );
   process.exit(0);
 }
 
@@ -101,6 +118,18 @@ const clickButton = (label) => evaluate(`(() => {
   const prefix = wanted.split(' ')[0];
   const b = buttons.find(x => x.textContent.trim() === wanted)
     ?? buttons.find(x => x.textContent.trim().startsWith(prefix));
+  if (!b) return 'not found';
+  if (b.disabled) return 'disabled';
+  b.click();
+  return 'ok';
+})()`);
+
+/*
+ * Submits the Connect dialog. The toolbar's "Connect" is earlier in the DOM, so a
+ * plain text match toggles that one and the dialog never connects.
+ */
+const clickConnect = () => evaluate(`(() => {
+  const b = document.querySelector('[data-testid=connect-submit]');
   if (!b) return 'not found';
   if (b.disabled) return 'disabled';
   b.click();
@@ -170,85 +199,107 @@ try {
   await sleep(700);
   await setInput('connect-url', ENGINE);
   await sleep(300);
-  check('Test probes the engine', (await clickButton('Test connection')) === 'ok');
+  check('Connect runs', (await clickConnect()) === 'ok');
   await sleep(2500);
 
-  const dialogText = await evaluate(`document.querySelector('.connect-dialog')?.innerText ?? ''`);
-  check('the engine reports join support',
-    /Engine responded/.test(dialogText),
-    dialogText.slice(0, 60));
+  if (USER && PASSWORD) {
+    const loginShown = await evaluate(
+      `Boolean(document.querySelector('[data-testid=engine-user]'))`,
+    );
+    if (loginShown) {
+      const fill = (testId, value) => evaluate(`(() => {
+        const el = document.querySelector('[data-testid=${testId}]');
+        if (!el) return 'missing';
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        return 'ok';
+      })()`);
+      check('the user name is entered', (await fill('engine-user', USER)) === 'ok');
+      check('the password is entered', (await fill('engine-password', PASSWORD)) === 'ok');
+      check('Sign in is pressed', (await clickButton('Sign in')) === 'ok');
+      await sleep(2500);
+    }
+  }
 
-  // The dataset field becomes a picker once the engine lists its cubes.
-  const datasetTag = await evaluate(`document.getElementById('connect-dataset')?.tagName ?? 'missing'`);
-  check('the dataset field becomes a picker when the engine can list cubes',
-    datasetTag === 'SELECT', String(datasetTag));
+  check('the Data Source screen opens',
+    await evaluate(`Boolean(document.querySelector('.data-source-screen'))`));
 
-  const cubeOptions = await evaluate(
-    `[...document.querySelectorAll('#connect-dataset option')].map(o => ({ value: o.value, text: o.textContent.trim() })).filter(o => o.value)`,
-  );
-  const cubeNames = cubeOptions.map((option) => option.value);
-  check('the picker offers the engine\'s cubes',
-    Array.isArray(cubeNames) && cubeNames.includes('Sales') && cubeNames.includes('RegionAttr'),
-    JSON.stringify(cubeNames));
-
-  /*
-   * A name alone does not say what a cube is. Choosing an attribute table (whose
-   * "value" column is text) looks like corrupt data rather than a wrong choice,
-   * so each option carries its shape and attribute tables are called out.
-   */
-  const salesOption = cubeOptions.find((option) => option.value === 'Sales');
-  const regionAttrOption = cubeOptions.find((option) => option.value === 'RegionAttr');
-  console.log('  Sales option     :', JSON.stringify(salesOption?.text));
-  console.log('  RegionAttr option:', JSON.stringify(regionAttrOption?.text));
-  check('a measure cube says how many rows it has',
-    /rows/.test(salesOption?.text ?? ''), JSON.stringify(salesOption?.text));
-  check('an attribute table is labelled as join-only',
-    /attribute table/i.test(regionAttrOption?.text ?? ''), JSON.stringify(regionAttrOption?.text));
+  const source = await evaluate(`(() => ({
+    factButtons: [...document.querySelectorAll('.data-source-table-button')].map(b => b.textContent.trim()),
+    attributeNames: [...document.querySelectorAll('.data-source-attribute-name')].map(e => e.textContent.trim()),
+  }))()`);
+  console.log('  data source cubes:', JSON.stringify(source));
+  check('the engine fact cube is offered',
+    source.factButtons.includes('+ Sales'), JSON.stringify(source.factButtons));
+  check('attribute cubes are named as join-only sources',
+    source.attributeNames.includes('RegionAttr'), JSON.stringify(source.attributeNames));
+  check('system cubes are not offered',
+    !source.factButtons.some((button) => button.includes('#')), JSON.stringify(source.factButtons));
 
   // ----------------------------------------------------------- the join UI
+  //
+  // Choosing a fact cube and adding an attribute cube now happen on the
+  // workbook's Data Source screen, not in the Connect dialog.
   console.log('\nChoosing Sales and attaching an attribute');
-  await setInput('connect-dataset', 'Sales');
-  await sleep(2500);
+  check('the Sales fact cube is added', (await clickButton('+ Sales')) === 'ok');
+  await sleep(2000);
 
   const joinOptions = await evaluate(
-    `[...document.querySelectorAll('#connect-join-cube option')].map(o => o.value).filter(Boolean)`,
+    `[...document.querySelectorAll('.data-source-add-join select option')].map(o => o.value).filter(Boolean)`,
   );
   check('join candidates appear for Sales',
     Array.isArray(joinOptions) && joinOptions.includes('RegionAttr'),
     JSON.stringify(joinOptions));
 
-  await setInput('connect-join-cube', 'RegionAttr');
-  await sleep(1200);
-
-  const keyOptions = await evaluate(
-    `[...document.querySelectorAll('#connect-join-key option')].map(o => o.value)`,
-  );
-  check('the join key is offered from the conformed dimensions',
-    Array.isArray(keyOptions) && keyOptions.includes('Region'),
-    JSON.stringify(keyOptions));
-
-  const attributeBoxes = await evaluate(
-    `[...document.querySelectorAll('.join-attribute-check')].map(b => b.value)`,
-  );
-  check('the attributes of the joined cube are listed',
-    Array.isArray(attributeBoxes) && attributeBoxes.includes('Manager'),
-    JSON.stringify(attributeBoxes));
-
   await evaluate(`(() => {
-    const box = [...document.querySelectorAll('.join-attribute-check')].find(b => b.value === 'Manager');
-    if (box && !box.checked) box.click();
-    return box ? 'clicked' : 'no box';
+    const select = document.querySelector('.data-source-add-join select');
+    if (!select) return 'missing';
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+    setter.call(select, 'RegionAttr');
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return 'ok';
   })()`);
   await sleep(400);
+  check('Add join runs', (await clickButton('Add join')) === 'ok');
+  await sleep(1500);
 
-  await setInput('connect-name', 'Joined Sales');
-  await sleep(300);
-  await screenshot('47-join-dialog.png');
+  const joinInfo = await evaluate(`(() => ({
+    key: document.querySelector('.data-source-join .field-optional')?.textContent.trim() ?? '',
+    attributes: [...document.querySelectorAll('.data-source-join .marks-checkbox span')].map(e => e.textContent.trim()),
+  }))()`);
+  console.log('  join:', JSON.stringify(joinInfo));
+  check('the join is keyed on the conformed dimension', /Region/.test(joinInfo.key), joinInfo.key);
+  check('the attributes of the joined cube are listed',
+    joinInfo.attributes.includes('Manager'), JSON.stringify(joinInfo.attributes));
 
-  check('Connect runs', (await clickButton('Add dataset')) === 'ok');
+  await evaluate(`(() => {
+    const label = [...document.querySelectorAll('.data-source-join .marks-checkbox')]
+      .find(l => l.querySelector('span')?.textContent.trim() === 'Manager');
+    const box = label?.querySelector('input');
+    if (!box) return 'no box';
+    if (!box.checked) box.click();
+    return 'clicked';
+  })()`);
+  await sleep(500);
+
+  const renameFact = async (value) => evaluate(`(() => {
+    const input = document.querySelector('.data-source-fact-name');
+    if (!input) return 'no input';
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return 'ok';
+  })()`);
+  check('the fact cube is named', (await renameFact('Joined Sales')) === 'ok');
+  await sleep(400);
+  await screenshot('47-join-data-source.png');
+
+  check('the data source is saved', (await clickButton('Save data source')) === 'ok');
   await sleep(5000);
 
-  check('the dialog closes', (await evaluate(`Boolean(document.querySelector('.connect-dialog'))`)) === false);
+  check('the Data Source screen closes on save',
+    (await evaluate(`Boolean(document.querySelector('.data-source-screen'))`)) === false);
 
   // ------------------------------------------------------ the joined result
   console.log('\nThe attribute is a real field and a real column');

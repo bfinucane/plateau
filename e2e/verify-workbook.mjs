@@ -478,7 +478,7 @@ try {
   console.log('  exported sheets:',
     JSON.stringify((exported?.sheets ?? []).map((sheet) => sheet.name)));
 
-  check('the download declares its format version', exported?.formatVersion === 1,
+  check('the download declares its format version', exported?.formatVersion === 2,
     String(exported?.formatVersion));
   check('the download carries every sheet in the workbook',
     (exported?.sheets ?? []).map((sheet) => sheet.name).join(',') === 'Server Marker',

@@ -13,17 +13,17 @@ below was measured, not remembered.
 
 | | |
 |---|---|
-| Commits | 68 total; **nothing unpushed** (`origin/main` matches `HEAD`) |
+| Commits | 69 total; see the final line for the current HEAD |
 | Source | 77 files in `src/`, ~31,000 lines |
-| Unit tests | **913 checks**, 27 suites, all passing |
-| Browser tests | **569 checks**, 16 harnesses, all passing |
-| Engine wire | `scripts/verify-engine.mjs`: **33 checks** against the live engine |
+| Unit tests | **919 checks**, 27 suites, all passing |
+| Browser tests | **543 checks**, 15 harnesses, all passing; `verify-join` is conditional (38 checks) |
+| Engine wire | `scripts/verify-engine.mjs`: **33 checks** with credentials; 10 public + 1 skip without |
 | Contract | **suite contract v1**, pinned 2026-10-28, **Tier T2**, T4 not adopted |
-| Screenshots | 61, in `docs/screenshots/` |
-| Bundle | `index-BAyvkDiT.js` (app, 169 kB) + `echarts`/`react` vendor chunks |
+| Screenshots | 64, in `docs/screenshots/` |
+| Bundle | `index-8-qsMNaR.js` (app) + `echarts`/`react` vendor chunks |
 | Workbooks | `workbooks/test-set.json` — 14 sheets + dashboard, used by a harness |
 | Remote | `origin` → https://github.com/bfinucane/plateau.git |
-| Engine | separate tree `Patricia/olap_engine`, HEAD `322e1ea` when last verified |
+| Engine | separate tree `Patricia/olap_engine`, HEAD `ef6302c` when last verified |
 | Plateau | not left running, by design — start it with `start.cmd` |
 
 Nothing is broken as far as the test suites can see. §8 lists what is open.
@@ -935,8 +935,8 @@ sheet table roots, legacy empty defaults); full unit suite **856 checks / 25 sui
 typecheck clean; bundle `index-C27zExKN.js`. A live connect → Data Source → Save flow was
 verified in headless Chrome against 8080: the Orders fact cube registered, the data pane
 showed its 18 dimensions and 4 measures, and the Table selector appeared. The full browser
-suite was not rerun after this refactor; the remote-engine harnesses still target the old
-connect-time dataset flow and need updating.
+suite was rerun later (§8.29): the remote-engine harnesses were updated to this flow, and the
+run exposed and fixed the disconnect/sign-out regressions recorded there.
 
 The connection dialog's controls were also found flush against the dialog edge; its body
 now lives in `.connect-body` with normal padding and full-width inputs, and its actions use
@@ -1097,6 +1097,47 @@ Evidence: `axisNesting` +3 checks (straight default, curved smoothing, step='mid
 `workbookFile` +1 (line style survives the round trip); full unit suite **913 checks / 27
 suites**, typecheck clean; bundle `index-BAyvkDiT.js`. Client-only — no contract/wire change.
 
+### 8.29 Connection/data-source regressions and the date fallback (2026-11-30)
+
+The connection refactor (§8.22) left the remote-engine browser harnesses and three
+product behaviours behind. Rerunning the suite exposed them; all are fixed.
+
+- **Harnesses updated to Connect → Data Source.** `verify-connect` (97 → 104) now
+  connects with only a URL and display name, asserts the Data Source screen lists the
+  fact/attribute cubes, adds `Sales`, saves, and then exercises the query, pill menu,
+  calculated fields, null cells and filter scopes against the registered dataset.
+  `verify-auth` (45 → 50) drives the inline sign-in gate and the Data Source save;
+  `verify-workbook` expected workbook format 1 and now expects 2. `verify-join` is
+  conditional: it skips unless an engine with the SEEDED `Sales` + `RegionAttr`
+  catalogue is supplied (and credentials if that engine requires auth), because the
+  shared demo model has no attribute cubes.
+- **Disconnect was unreachable and incoherent.** The toolbar only showed it when no
+  data source was active, so every saved source hid it. It now shows for any remote
+  fact cube. Disconnecting also removes that fact cube from the workbook data source
+  (and the source once empty), clears sheet `tableId`s that pointed at it and drops
+  `activeDataSourceId` when the source is gone. `activeDataSource` no longer falls
+  back to `dataSources[0]`, so "no active data source" is a real state.
+- **Sign-out was lost.** The refactor removed the only Sign out control while leaving
+  the logout API and a comment that claimed it existed. The Data Source screen now
+  reports the signed-in user/roles and offers **Sign out**; it drops the server-side
+  session and says the next query will ask for a sign-in.
+- **Date levels on a measure cube returned nulls.** The local date fallback
+  materialised `sample` rows, but sample carries a measure-dimension *value* without
+  the member name (§4.1), so no `Sales`/`Profit` column existed and every measure was
+  null — the live handoff-029 symptom. A measure-dimension cube now pushes the same
+  grouping at the stored granularity (year/quarter/month keys canonicalised to a day)
+  and rolls the buckets up locally with the same aggregate. Only SUM/COUNT/MIN/MAX
+  are recomposable; AVG/COUNTD and calculated measures are refused with the reason
+  rather than charted as a wrong number. `remoteDataset` 54 → 60.
+
+Evidence: unit **919 / 27**, typecheck clean; browser **543 checks in 15 harnesses**
+(`verify-join` skipped with its reason); `verify-engine` 10 public checks + 1 auth skip
+(33 with credentials); bundle `index-8-qsMNaR.js`. Live 5180 serves that bundle; it
+must be **restarted** for the server-side date fix. The shared engine still reports
+`month_key` as `string` (the saved database has no date role), so the operator's
+`.date month_key month` + `.save` remains the root fix; until then the new fallback
+computes the buckets instead of nulling them.
+
 ---
 
 ## 9. Traps
@@ -1177,25 +1218,27 @@ suites**, typecheck clean; bundle `index-BAyvkDiT.js`. Client-only — no contra
 
 ```powershell
 cd tableau-clone
-node scripts/test.mjs                                   # 913 unit checks
+node scripts/test.mjs                                   # 919 unit checks
 npm run test:server                                     # terminal 2: test fixture on :5177
 node e2e/verify-ui.mjs http://127.0.0.1:5177/ "C:/Program Files/Google/Chrome/Application/chrome.exe"
-node scripts/verify-engine.mjs http://127.0.0.1:8080     # 33 wire checks against a live engine
+node scripts/verify-engine.mjs http://127.0.0.1:8080     # 33 wire checks with credentials; 10 + skip without
 ```
 
-Suites: `engine` 77, `lod` 45, `protocol` 58, `httpTransport` 40, `remoteDataset` 54,
+Suites: `engine` 77, `lod` 45, `protocol` 58, `httpTransport` 40, `remoteDataset` 60,
 `queryValidation` 17, `capabilityGating` 47, `tableCalcs` 51, `workbookBackup` 14,
-`split` 35, `axisSelection` 36, `aggregationMenu` 33, `workbookFile` 78,
+`split` 35, `axisSelection` 36, `aggregationMenu` 33, `workbookFile` 79,
 `calculationDrafts` 23, `referenceLines` 11, `bins` 30, `setsGroups` 27, `forecast` 30,
-`nullCells` 22, `markInference` 7, `axisNesting` 36, `join` 35, `joinSelection` 9,
-`joinAPI` 12, `engineAuth` 30.
+`nullCells` 22, `markInference` 7, `axisNesting` 39, `join` 36, `joinSelection` 12,
+`joinAPI` 16, `engineAuth` 30, `dateDimension` 18, `joinAlias` 26.
 
 Browser harnesses: `verify-ui` 43, `verify-lod` 14, `verify-marks` 29, `verify-viz`
-49, `verify-sort` 15, `verify-treemap` 16, `verify-dashboard` 29, `verify-connect` 97,
+49, `verify-sort` 15, `verify-treemap` 16, `verify-dashboard` 29, `verify-connect` 104,
 `verify-tablecalc` 14, `verify-split` 16, `verify-measuresplit` 26, `verify-retry` 13,
-`verify-workbook` 97, `verify-test-set` 28, `verify-auth` 45, `verify-join` 38 (needs
-the engine). Each prints `N passed, M failed` and exits non-zero on failure.
-`verify-retry` and `verify-workbook` start their own server and take
+`verify-workbook` 97, `verify-test-set` 28, `verify-auth` 50, `verify-join` 38
+(conditional: needs an engine seeded with `Sales` + `RegionAttr`, and
+`PLATEAU_ENGINE_USER`/`PLATEAU_ENGINE_PASSWORD` when it requires auth; otherwise it
+prints SKIPPED and exits 0). Each prints `N passed, M failed` and exits non-zero on
+failure. `verify-retry` and `verify-workbook` start their own server and take
 `[chromePath] [outDir]`; the rest need one running and take
 `[appUrl] [chromePath] [outDir]`.
 
@@ -1206,7 +1249,7 @@ is worth showing.
 
 ## 11. Provenance
 
-68 commits in total. The last forty-six are this session; the earlier 22 are the work of
+69 commits in total. The last forty-seven are this session; the earlier 22 are the work of
 earlier sessions and are described by their commit messages, which
 record what went wrong as well as what was built — including four test mistakes and one
 place where a fix was worse than the bug.

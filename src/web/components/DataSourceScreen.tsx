@@ -10,8 +10,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   fetchCubes,
+  fetchEngineSession,
   fetchJoinCandidates,
+  logoutEngine,
   type EngineCube,
+  type EngineSessionInfo,
   type JoinCandidate,
 } from '../api';
 import type {
@@ -63,8 +66,42 @@ export function DataSourceScreen({
   const [loadingCubes, setLoadingCubes] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [session, setSession] = useState<EngineSessionInfo | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
   const [candidateCube, setCandidateCube] = useState<Record<string, string>>({});
   const [candidateOptions, setCandidateOptions] = useState<Record<string, JoinCandidate[]>>({});
+
+  /*
+   * The engine session belongs to the CONNECTION, and this screen is the
+   * connection's home. Signing out here (which only drops the token Plateau holds
+   * server-side) is the visible half of the session; a subsequent query raises the
+   * ordinary 401 re-sign-in dialog.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const found = await fetchEngineSession(connection.url);
+        if (!cancelled) setSession(found);
+      } catch {
+        // An anonymous engine has no session to report; nothing to show.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [connection.url]);
+
+  const handleSignOut = async () => {
+    try {
+      await logoutEngine(connection.url);
+      setSession(null);
+      setSignedOut(true);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not sign out');
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -234,6 +271,20 @@ export function DataSourceScreen({
             {connection.name} · {connection.url}
             {connection.databaseName ? ` · ${connection.databaseName}` : ''}
           </p>
+          {session && (
+            <p className="calc-hint data-source-session">
+              Signed in as <strong>{session.user}</strong>
+              {session.roles.length > 0 && <> ({session.roles.join(', ')})</>}.{' '}
+              <button type="button" className="link-button" onClick={() => void handleSignOut()}>
+                Sign out
+              </button>
+            </p>
+          )}
+          {signedOut && !session && (
+            <p className="calc-hint calc-hint-warning data-source-session">
+              Signed out. The engine will ask for a sign-in on the next query.
+            </p>
+          )}
         </div>
         <label className="calc-field data-source-name">
           <span>Name</span>

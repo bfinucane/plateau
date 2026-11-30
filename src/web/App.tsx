@@ -785,7 +785,7 @@ export function App() {
     if (!name) return;
     if (
       !window.confirm(
-        `Disconnect "${name}"? This removes the remote data source from Plateau and switches to another local source when one exists. The engine sign-out is separate, and the view will reset.`,
+        `Disconnect "${name}"? This removes that fact cube from its data source and unregisters it from Plateau, then switches to another local source when one exists. Other fact cubes stay. The engine sign-out is separate, and the view will reset.`,
       )
     ) {
       return;
@@ -899,24 +899,31 @@ export function App() {
         )}
 
         {!app.activeDataSource && state.dataset?.engineUrl && (
-          <>
-            <button
-              type="button"
-              className="button-secondary"
-              onClick={openDataSource}
-              title="Open the data source editor for this remote source"
-            >
-              Data source
-            </button>
-            <button
-              type="button"
-              className="button-secondary"
-              onClick={() => void handleDisconnect()}
-              title="Remove this remote data source from Plateau and switch to another local source when one exists. The engine sign-out is separate."
-            >
-              Disconnect
-            </button>
-          </>
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={openDataSource}
+            title="Open the data source editor for this remote source"
+          >
+            Data source
+          </button>
+        )}
+
+        {/*
+          Disconnect is about the ACTIVE fact cube's registration, which exists in
+          both modes: a workbook-owned data source registers one runtime dataset per
+          fact cube. Showing it only when no data source was active made it
+          unreachable for every saved source.
+        */}
+        {state.dataset?.engineUrl && (
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => void handleDisconnect()}
+            title="Remove this fact cube from its data source and unregister it from Plateau. Other fact cubes stay; the engine sign-out is separate."
+          >
+            Disconnect
+          </button>
         )}
 
         <button

@@ -271,6 +271,20 @@ const setInput = (id, value) => evaluate(`(() => {
   return 'ok';
 })()`);
 
+/**
+ * Submits the Connect dialog.
+ *
+ * The toolbar has a "Connect" button too, and it is earlier in the DOM, so a
+ * plain text match toggles the toolbar one and the dialog never connects.
+ */
+const clickConnect = () => evaluate(`(() => {
+  const b = document.querySelector('[data-testid=connect-submit]');
+  if (!b) return 'not found';
+  if (b.disabled) return 'disabled';
+  b.click();
+  return 'ok';
+})()`);
+
 const dialogText = () => evaluate(`document.querySelector('.connect-dialog')?.innerText ?? ''`);
 const dialogOpen = () => evaluate(`Boolean(document.querySelector('.connect-dialog'))`);
 
@@ -321,41 +335,18 @@ try {
   check('the dialog opens', await dialogOpen());
 
   const initial = await dialogText();
-  check('the dialog explains the model', /query plan, not SQL/.test(initial), initial.slice(0, 80));
-  check('Connect is disabled until a dataset is named',
-    (await evaluate(`[...document.querySelectorAll('.connect-dialog button')].find(b => b.textContent.trim() === 'Add dataset')?.disabled ?? null`)) === true);
+  check('the dialog explains the model',
+    /Tables and joins are chosen on the Data Source/i.test(initial.replace(/\s+/g, ' ')),
+    initial.slice(0, 140));
+  check('Connect is disabled until a URL is entered',
+    (await evaluate(`[...document.querySelectorAll('.connect-dialog button')].find(b => b.textContent.trim() === 'Connect')?.disabled ?? null`)) === true);
   await screenshot('31-connect-dialog.png');
 
-  // ------------------------------------------------------------- probe ok
-  console.log('\nProbing a reachable engine');
-  await setInput('connect-url', `http://127.0.0.1:${ENGINE_PORT}`);
-  await sleep(300);
-  await clickButton('Test connection');
-  await sleep(1800);
-
-  const reachable = await dialogText();
-  check('a reachable engine is confirmed', /Engine responded/.test(reachable), reachable.slice(0, 120));
-  check('aggregations are reported',
-    /Aggregations:\s*SUM, AVG, MIN, MAX, COUNT, COUNTD/.test(reachable),
-    reachable.replace(/\n+/g, ' | ').slice(0, 200));
-
-  // Note the tags are uppercased by CSS, and `innerText` reflects that. Matching
-  // case-insensitively is correct; matching the source casing silently fails.
-  check('LOD absence is surfaced as computed by Plateau',
-    /computed by plateau/i.test(reachable));
-  check('an approximate COUNTD is labelled',
-    /COUNTD:\s*approximate/i.test(reachable),
-    (reachable.match(/COUNTD[^\n]*/i) ?? ['(no COUNTD line)'])[0]);
-  check('unsupported aggregations are named up front',
-    /Not offered by this engine[\s\S]*MEDIAN/.test(reachable),
-    (reachable.match(/Not offered[^\n]*\n?[^\n]*/) ?? ['(absent)'])[0]);
-  await screenshot('32-connect-probed.png');
-
   // -------------------------------------------------------- probe failure
-  console.log('\nProbing an unreachable engine');
+  console.log('\nAn unreachable engine is reported, not thrown');
   await setInput('connect-url', 'http://127.0.0.1:1');
   await sleep(300);
-  await clickButton('Test connection');
+  await clickConnect();
   await sleep(2000);
 
   const failed = await dialogText();
@@ -363,38 +354,91 @@ try {
     /Could not reach the engine/.test(failed), failed.slice(0, 120));
   check('the message names the address rather than a stack trace',
     /Could not reach the engine/.test(failed) && !/undefined/.test(failed));
+  check('the dialog stays open so the URL can be corrected', await dialogOpen());
 
   // ------------------------------------------------------------- connect
+  //
+  // Connect now collects only the endpoint and a display name. It opens the
+  // Data Source screen, where the cube (and its attribute joins) are chosen.
   console.log('\nConnecting to the reachable engine');
   await setInput('connect-url', `http://127.0.0.1:${ENGINE_PORT}`);
-  await sleep(300);
-  await setInput('connect-dataset', 'sales');
   await sleep(300);
   await setInput('connect-name', 'Remote Sales');
   await sleep(400);
 
   const connectEnabled = await evaluate(
-    `[...document.querySelectorAll('.connect-dialog button')].find(b => b.textContent.trim() === 'Add dataset')?.disabled ?? null`,
+    `[...document.querySelectorAll('.connect-dialog button')].find(b => b.textContent.trim() === 'Connect')?.disabled ?? null`,
   );
-  check('Connect enables once url and dataset are set', connectEnabled === false, String(connectEnabled));
+  check('Connect enables once a URL is set', connectEnabled === false, String(connectEnabled));
 
-  await clickButton('Add dataset');
-  await sleep(3500);
+  await clickConnect();
+  await sleep(2500);
 
-  check('the dialog closes on success', !(await dialogOpen()));
-  check('the status line confirms the connection',
-    /Connected to the engine/.test(await evaluate(`document.querySelector('.status-message')?.textContent ?? ''`)));
+  check('the connect dialog closes on success', !(await dialogOpen()));
+  check('the Data Source screen opens for the new connection',
+    await evaluate(`Boolean(document.querySelector('.data-source-screen'))`));
 
-  // The dataset should now be selectable and loadable.
+  const source = await evaluate(`(() => ({
+    heading: document.querySelector('.data-source-header h1')?.textContent ?? '',
+    factButtons: [...document.querySelectorAll('.data-source-table-button')].map(b => b.textContent.trim()),
+    attributeNames: [...document.querySelectorAll('.data-source-attribute-name')].map(e => e.textContent.trim()),
+    saveDisabled: [...document.querySelectorAll('.data-source-header button')].find(b => b.textContent.trim() === 'Save data source')?.disabled ?? null,
+  }))()`);
+  console.log('  data source cubes:', JSON.stringify(source));
+  check('the screen is the Data source editor', source.heading === 'Data source', source.heading);
+  check('the engine fact cube is offered to add', source.factButtons.includes('+ Sales'),
+    JSON.stringify(source.factButtons));
+  check('system cubes are not offered as fact cubes',
+    !source.factButtons.some((button) => button.includes('#Cubes')),
+    JSON.stringify(source.factButtons));
+  check('Save is disabled until a fact cube is added', source.saveDisabled === true,
+    String(source.saveDisabled));
+
+  check('the Sales fact cube is added', (await clickButton('+ Sales')) === 'ok');
+  await sleep(1000);
+
+  const renameFact = async (value) => evaluate(`(() => {
+    const input = document.querySelector('.data-source-fact-name');
+    if (!input) return 'no input';
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return 'ok';
+  })()`);
+  check('the fact cube can be given a display name', (await renameFact('Remote Sales')) === 'ok');
+  await sleep(500);
+
+  check('Save enables once a fact cube is present',
+    (await evaluate(`[...document.querySelectorAll('.data-source-header button')].find(b => b.textContent.trim() === 'Save data source')?.disabled ?? null`)) === false);
+  await screenshot('32-data-source.png');
+
+  check('the data source is saved', (await clickButton('Save data source')) === 'ok');
+  // The status line clears itself after a few seconds, so read it while it is up
+  // rather than after waiting for the whole registration round trip.
+  let savedStatus = '';
+  for (let attempt = 0; attempt < 25 && !/Saved data source/.test(savedStatus); attempt += 1) {
+    await sleep(200);
+    savedStatus = await evaluate(`document.querySelector('.status-message')?.textContent ?? ''`);
+  }
+  check('the status line confirms the save', /Saved data source/.test(savedStatus), savedStatus);
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    if (!(await evaluate(`Boolean(document.querySelector('.data-source-screen'))`))) break;
+    await sleep(200);
+  }
+  check('the Data Source screen closes on save',
+    !(await evaluate(`Boolean(document.querySelector('.data-source-screen'))`)));
+
   const options = await evaluate(
     `[...document.querySelectorAll('#dataset-select option')].map(o => o.textContent)`,
   );
-  console.log('  data sources:', JSON.stringify(options));
-  check('the remote dataset joins the data source list',
+  console.log('  table roots:', JSON.stringify(options));
+  check('the saved fact cube is offered as a table root',
     options.some((o) => /Remote Sales/.test(o)), JSON.stringify(options));
 
-  const selected = await evaluate(`document.querySelector('#dataset-select')?.value ?? ''`);
-  check('the remote dataset becomes the active source', Boolean(selected));
+  const selected = await evaluate(
+    `document.querySelector('#dataset-select')?.selectedOptions?.[0]?.textContent ?? ''`,
+  );
+  check('the saved fact cube becomes the active root', /Remote Sales/.test(selected), selected);
 
   await sleep(2000);
   const fieldCount = await evaluate(`document.querySelectorAll('.field-row').length`);
@@ -574,18 +618,28 @@ try {
   // ---------------------- unknown field names are refused, not answered with nulls
   console.log('\nAn unknown field name is refused by the API');
 
-  const datasetMetadata = await evaluate(`(async () => {
-    const id = document.querySelector('#dataset-select')?.value;
-    const response = await fetch('/api/datasets/' + id);
-    return (await response.json()).dataset;
+  /*
+   * The toolbar select carries the workbook's FACT TABLE id when a data source is
+   * active, not the runtime dataset id, so look the dataset up by its name.
+   */
+  const datasetState = await evaluate(`(async () => {
+    const list = await (await fetch('/api/datasets')).json();
+    const meta = (list.datasets ?? []).find(d => d.name === 'Remote Sales');
+    if (!meta) return { id: '', dataset: null };
+    const response = await fetch('/api/datasets/' + meta.id);
+    return { id: meta.id, dataset: (await response.json()).dataset };
   })()`);
+  const datasetMetadata = datasetState.dataset;
+  const runtimeDatasetId = datasetState.id;
+  check('the remote dataset is registered on the server', Boolean(runtimeDatasetId),
+    JSON.stringify(datasetState));
   check('the dataset metadata carries the engine capabilities',
     Array.isArray(datasetMetadata.capabilities?.aggregations) &&
       datasetMetadata.capabilities.aggregations.includes('COUNTD'),
     JSON.stringify(datasetMetadata.capabilities?.aggregations));
 
   const unknownField = await evaluate(`(async () => {
-    const datasetId = document.querySelector('#dataset-select')?.value;
+    const datasetId = ${JSON.stringify(runtimeDatasetId)};
     const response = await fetch('/api/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -832,7 +886,7 @@ try {
   // The UI hides unsupported operators; the API must refuse them too, because a
   // workbook can be saved against one engine and opened against another.
   const unsupportedFilter = await evaluate(`(async () => {
-    const datasetId = document.querySelector('#dataset-select')?.value;
+    const datasetId = ${JSON.stringify(runtimeDatasetId)};
     const response = await fetch('/api/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -855,7 +909,7 @@ try {
   // The stub's per-scope report narrows `notNull` to dimension scope. The global
   // list includes it, so without honouring the scope this measure filter would pass.
   const scopedFilter = await evaluate(`(async () => {
-    const datasetId = document.querySelector('#dataset-select')?.value;
+    const datasetId = ${JSON.stringify(runtimeDatasetId)};
     const response = await fetch('/api/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -875,96 +929,72 @@ try {
       /for measure filters: in, between/.test(scopedFilter.body?.error ?? ''),
     JSON.stringify(scopedFilter.body));
 
-  // ------------------------------------- LOD support is believed and reported
-  console.log('\nAn engine that does claim LOD support');
-  stubSupportsLod = true;
-  await clickButton('Connect');
-  await sleep(800);
-  await setInput('connect-url', `http://127.0.0.1:${ENGINE_PORT}`);
-  await sleep(300);
-  await clickButton('Test connection');
-  await sleep(1800);
-  const lodText = await dialogText();
-  check('native LOD support is reported when claimed',
-    /LOD expressions:\s*native/i.test(lodText),
-    (lodText.match(/LOD expressions[^\n]*/i) ?? ['(absent)'])[0]);
-  // Aggregation support and LOD support are independent facts: this stub claims
-  // LODs but still does not implement MEDIAN, so the unsupported note must
-  // persist. Asserting it disappears would be asserting a bug.
-  check('the unsupported list is unaffected by LOD support',
-    /Not offered by this engine[\s\S]*MEDIAN/.test(lodText),
-    (lodText.match(/Not offered[^\n]*/) ?? ['(no unsupported note)'])[0]);
-  check('the reported LOD capability actually flipped',
-    /computed by plateau/i.test(reachable) && /LOD expressions:\s*native/i.test(lodText));
-
-  // Close without connecting so the workbook is left as it was.
+  // ------------------------------------------------ cancel leaves the source alone
+  console.log('\nCancel closes the Connect dialog without changing the workbook');
+  check('Connect reopens for the existing engine', (await clickButton('Connect')) === 'ok');
+  await sleep(700);
+  check('the dialog opens', await dialogOpen());
   await clickButton('Cancel');
-  await sleep(600);
+  await sleep(500);
   check('Cancel closes without connecting', !(await dialogOpen()));
 
   // ------------------------------------------ disconnect / reconnect
-  console.log('\nDisconnecting and reconnecting the remote data source');
+  console.log('\nDisconnecting the remote fact cube');
 
   const remoteButtons = await evaluate(`(() => ({
-    reconnect: [...document.querySelectorAll('.command-bar button')].some(b => b.textContent.trim() === 'Reconnect'),
     disconnect: [...document.querySelectorAll('.command-bar button')].some(b => b.textContent.trim() === 'Disconnect'),
+    dataSource: [...document.querySelectorAll('.command-bar button')].some(b => b.textContent.trim() === 'Data source'),
   }))()`);
-  check('a remote dataset offers Reconnect and Disconnect', remoteButtons.reconnect && remoteButtons.disconnect,
-    JSON.stringify(remoteButtons));
-
-  await clickButton('Reconnect');
-  await sleep(900);
-  const prefilled = await evaluate(`(() => ({
-    open: Boolean(document.querySelector('.connect-dialog')),
-    url: document.querySelector('#connect-url')?.value ?? '',
-    dataset: document.querySelector('#connect-dataset')?.value ?? '',
-    name: document.querySelector('#connect-name')?.value ?? '',
-  }))()`);
-  console.log('  reconnect prefill:', JSON.stringify(prefilled));
-  check('Reconnect opens Connect', prefilled.open === true);
-  check('it pre-fills the engine URL', prefilled.url === `http://127.0.0.1:${ENGINE_PORT}`, prefilled.url);
-  check('it pre-fills the cube name', prefilled.dataset === 'sales', prefilled.dataset);
-  check('it pre-fills the display name', prefilled.name === 'Remote Sales', prefilled.name);
-  await clickButton('Cancel');
-  await sleep(500);
+  check('a remote fact cube offers Data source and Disconnect',
+    remoteButtons.disconnect && remoteButtons.dataSource, JSON.stringify(remoteButtons));
 
   // Accept the confirmation without a native dialog in headless test.
   await evaluate(`window.confirm = () => true; true`);
-  await clickButton('Disconnect');
-  await sleep(3000);
+  check('Disconnect runs', (await clickButton('Disconnect')) === 'ok');
+  await sleep(3500);
   check('Disconnect reports what was removed',
     /Disconnected from Remote Sales/.test(await evaluate(`document.querySelector('.status-message')?.textContent ?? ''`)),
     await evaluate(`document.querySelector('.status-message')?.textContent ?? ''`));
+
   const afterDisconnect = await evaluate(`(() => ({
     options: [...document.querySelectorAll('#dataset-select option')].map(o => o.textContent),
     selected: document.querySelector('#dataset-select')?.selectedOptions?.[0]?.textContent ?? '',
-    remoteButtons: [...document.querySelectorAll('.command-bar button')].some(b => b.textContent.trim() === 'Disconnect'),
+    disconnect: [...document.querySelectorAll('.command-bar button')].some(b => b.textContent.trim() === 'Disconnect'),
+    dataSource: [...document.querySelectorAll('.command-bar button')].some(b => b.textContent.trim() === 'Data source'),
   }))()`);
   console.log('  after disconnect:', JSON.stringify(afterDisconnect));
-  check('the remote dataset leaves the data source list',
+  check('the remote fact cube leaves the data source list',
     !afterDisconnect.options.some((option) => /Remote Sales/.test(option)),
     JSON.stringify(afterDisconnect.options));
   check('Plateau falls back to the local test fixture',
     /Test fixture|Superstore/.test(afterDisconnect.selected), afterDisconnect.selected);
-  check('the remote-only actions disappear', afterDisconnect.remoteButtons === false);
+  check('the remote-only actions disappear',
+    afterDisconnect.disconnect === false && afterDisconnect.dataSource === false,
+    JSON.stringify(afterDisconnect));
 
-  // Reconnect through the normal Connect flow: the same engine URL and cube must
-  // register a fresh dataset (the old registration was removed).
+  // Reconnect through the normal Connect flow: the data source was removed with
+  // its last fact cube, so the cube is chosen again on the Data Source screen.
   await clickButton('Connect');
   await sleep(800);
   await setInput('connect-url', `http://127.0.0.1:${ENGINE_PORT}`);
-  await sleep(300);
-  await setInput('connect-dataset', 'sales');
-  await sleep(300);
   await setInput('connect-name', 'Remote Sales');
   await sleep(400);
-  await clickButton('Add dataset');
-  await sleep(3500);
+  await clickConnect();
+  await sleep(2500);
+  check('reconnecting reopens the Data Source screen',
+    await evaluate(`Boolean(document.querySelector('.data-source-screen'))`));
+  check('the fact cube is added again', (await clickButton('+ Sales')) === 'ok');
+  await sleep(1000);
+  check('the fact cube keeps its display name', (await renameFact('Remote Sales')) === 'ok');
+  await sleep(500);
+  check('the rebuilt data source is saved', (await clickButton('Save data source')) === 'ok');
+  await sleep(4000);
+
   const reconnected = await evaluate(`(() => ({
     options: [...document.querySelectorAll('#dataset-select option')].map(o => o.textContent),
     selected: document.querySelector('#dataset-select')?.selectedOptions?.[0]?.textContent ?? '',
     fields: document.querySelectorAll('.field-row').length,
-    remoteButtons: [...document.querySelectorAll('.command-bar button')].some(b => b.textContent.trim() === 'Reconnect'),
+    disconnect: [...document.querySelectorAll('.command-bar button')].some(b => b.textContent.trim() === 'Disconnect'),
   }))()`);
   console.log('  reconnected:', JSON.stringify(reconnected));
   check('reconnecting registers the remote dataset again',
@@ -972,7 +1002,7 @@ try {
     JSON.stringify(reconnected.options));
   check('and makes it the active source', /Remote Sales/.test(reconnected.selected), reconnected.selected);
   check('the engine fields load again', reconnected.fields === 4, String(reconnected.fields));
-  check('Reconnect/Disconnect come back', reconnected.remoteButtons === true);
+  check('Disconnect comes back', reconnected.disconnect === true);
 
   await screenshot('36-disconnect-reconnect.png');
 

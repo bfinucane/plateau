@@ -797,6 +797,17 @@ export class RemoteBackend implements DatasetBackend {
       );
     }
     if (bucketingFields.length > 0 && !pushDateBucketing) {
+      const catalog = await this.ensureCatalog();
+      if (catalog.measureDimension && !catalog.isAttributeTable) {
+        /*
+         * A measure-dimension cube cannot be rebuilt from `sample`: the wire's
+         * sample carries the measure column's VALUE per stored cell, not which
+         * member it belongs to (contract §4.1), so a local re-aggregation has no
+         * `Sales`/`Profit` column and returns null for every measure. Push the
+         * same grouping at the stored granularity and roll the buckets up instead.
+         */
+        return this.queryWithLocalDateBuckets(spec, capabilities, request);
+      }
       const table = await this.materializeTable();
       return executeQuery(table, spec);
     }
@@ -993,6 +1004,137 @@ export class RemoteBackend implements DatasetBackend {
   }
 
   /**
+   * Date bucketing for a measure-dimension cube when the engine cannot group by a
+   * date level itself.
+   *
+   * `materializeTable()` is the fallback for ordinary cubes, but it cannot
+   * reconstruct a measure cube: contract §4.1 says a measure-dimension column in
+   * `sample` carries the stored VALUE, not the member name, so there is no
+   * `Sales`/`Profit` column for a local aggregation to read and every measure
+   * comes back null. (That was the live "date buckets with null measures" report;
+   * a copy of the same engine with the date role pushed the grouping down and was
+   * correct, which is why it looked engine-side.)
+   *
+   * Instead, ask the engine for the same grouping at the date column's stored
+   * granularity and roll those groups up locally. Only distributive aggregations
+   * can be honest about that; AVG/COUNTD/median and calculated measures are
+   * refused rather than answered with a plausible wrong number.
+   */
+  private async queryWithLocalDateBuckets(
+    spec: QuerySpec,
+    capabilities: Capabilities | null,
+    request: QueryRequest,
+  ): Promise<QueryResult> {
+    const { executeQuery } = await import('../core/engine.js');
+    const { buildTableFromRows } = await import('../core/table.js');
+
+    const dateFields = spec.fields
+      .filter((field) => field.kind === 'dimension' && field.datePart !== undefined)
+      .map((field) => field.name);
+
+    for (const measure of request.measures) {
+      if (measure.expr) {
+        throw new ProtocolError(
+          'unsupported_expression',
+          `"${measure.name}" is a calculated measure, which cannot be re-aggregated from ` +
+            'groups. Assign the date role to the date column in the model so the engine can ' +
+            'group by the date level itself, or remove the date level.',
+          'capabilities.dateParts',
+        );
+      }
+      const aggregation = measure.aggregation ?? 'SUM';
+      if (!['SUM', 'COUNT', 'MIN', 'MAX'].includes(aggregation)) {
+        throw new ProtocolError(
+          'unsupported_expression',
+          `${aggregation} cannot be recomputed from groups at the stored date granularity, so ` +
+            'the date level is refused rather than charted as a wrong number. Assign the date ' +
+            'role to the date column in the model so the engine can group by it.',
+          'capabilities.dateParts',
+        );
+      }
+    }
+    for (const dimension of request.groupBy) {
+      if (this.formulas.has(dimension.name)) {
+        throw new ProtocolError(
+          'unsupported_expression',
+          `"${dimension.name}" is a calculated field, so the date level cannot be computed ` +
+            'client-side. Assign the date role to the date column in the model instead.',
+          'capabilities.dateParts',
+        );
+      }
+    }
+    for (const filter of request.filters) {
+      if (this.formulas.has(filter.field)) {
+        throw new ProtocolError(
+          'unsupported_expression',
+          `The filter on "${filter.field}" uses a calculated field, so the date level cannot ` +
+            'be computed client-side.',
+          'capabilities.dateParts',
+        );
+      }
+    }
+
+    const engineMaxRows =
+      typeof capabilities?.maxRows === 'number' && capabilities.maxRows > 0
+        ? capabilities.maxRows
+        : 100_000;
+    const pushed: QueryRequest = {
+      ...request,
+      groupBy: dedupeDimensions(request.groupBy),
+      limit: engineMaxRows,
+    };
+    // The final ordering and limit are applied by the local query over the buckets.
+    delete pushed.orderBy;
+    delete pushed.domainFor;
+
+    const response = await this.transport.query(pushed);
+    if (response.truncated) {
+      throw new ProtocolError(
+        'row_limit',
+        `The engine returned at most ${engineMaxRows.toLocaleString()} grouped rows, and this ` +
+          'date level needs more to recompute its buckets. Assign the date role to the date ' +
+          'column in the model so the engine can group by it.',
+        'capabilities.maxRows',
+      );
+    }
+
+    const missing = dateFields.filter((field) => !response.columns.includes(field));
+    if (missing.length > 0) {
+      throw new ProtocolError(
+        'unsupported_expression',
+        `The engine did not return ${missing.map((field) => `"${field}"`).join(', ')}, so the ` +
+          'date level cannot be recomputed client-side.',
+        'capabilities.dateParts',
+      );
+    }
+    const dateIndexes = new Set(
+      dateFields.map((field) => response.columns.indexOf(field)).filter((index) => index >= 0),
+    );
+
+    const rows = response.rows.map((row) =>
+      row.map((cell, index) => {
+        if (cell === null || cell === undefined) return '';
+        if (dateIndexes.has(index)) {
+          const canonical = canonicalDateKey(String(cell));
+          if (!canonical) {
+            throw new ProtocolError(
+              'unsupported_expression',
+              `The stored date value "${String(cell)}" is not a recognised date key, so the ` +
+                'date level cannot be computed client-side. Assign the date role in the model.',
+              'capabilities.dateParts',
+            );
+          }
+          return canonical;
+        }
+        return String(cell);
+      }),
+    );
+
+    const table = buildTableFromRows(response.columns, rows, { name: this.name });
+    return executeQuery(table, spec);
+  }
+
+  /**
    * Pulls the whole dataset into a local table.
    *
    * This is a deliberate escape hatch for the cases that genuinely need row
@@ -1069,6 +1211,47 @@ function collapseDuplicateRows(result: QueryResult): QueryResult {
       columns: table.columns.map((column) => keep.map((index) => column[index])),
     },
   };
+}
+
+/**
+ * Groups a request by each column once, without any `datePart`.
+ *
+ * The pushed date-level fallback groups at the stored granularity, so two spec
+ * dimensions that differ only by level would address the same column twice and
+ * the engine refuses a repeated grouping name.
+ */
+function dedupeDimensions(dimensions: DimensionRef[]): DimensionRef[] {
+  const seen = new Set<string>();
+  const unique: DimensionRef[] = [];
+  for (const dimension of dimensions) {
+    if (seen.has(dimension.name)) continue;
+    seen.add(dimension.name);
+    unique.push({ name: dimension.name });
+  }
+  return unique;
+}
+
+/**
+ * Canonicalises a stored date member to an ISO day.
+ *
+ * A date column's finest stored level may be a year, quarter or month key
+ * (contract §3.2), and the local table parser only recognises full dates. The
+ * level's truncation then happens in the local engine from a real `Date`.
+ */
+function canonicalDateKey(raw: string): string | null {
+  const text = raw.trim();
+  if (!text) return null;
+  if (/^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/.test(text)) return text;
+  const month = /^(\d{4})-(\d{2})$/.exec(text);
+  if (month) return `${month[1]}-${month[2]}-01`;
+  const quarter = /^(\d{4})-Q([1-4])$/i.exec(text);
+  if (quarter) {
+    const startMonth = (Number(quarter[2]) - 1) * 3 + 1;
+    return `${quarter[1]}-${String(startMonth).padStart(2, '0')}-01`;
+  }
+  const year = /^(\d{4})$/.exec(text);
+  if (year) return `${year[1]}-01-01`;
+  return null;
 }
 
 /** Maps an engine-reported column to the client's schema shape. */

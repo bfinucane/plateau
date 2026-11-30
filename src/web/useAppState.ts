@@ -684,7 +684,7 @@ export function useAppState() {
     () =>
       state.workbook.dataSources?.find(
         (source) => source.id === state.workbook.activeDataSourceId,
-      ) ?? state.workbook.dataSources?.[0] ?? null,
+      ) ?? null,
     [state.workbook],
   );
 
@@ -895,7 +895,8 @@ export function useAppState() {
    *
    * "Disconnect" is about the data-source registration, not the engine session:
    * several datasets can share one engine URL, so removing one must not sign the
-   * others out. The engine's Sign out button in the Connect dialog owns that.
+   * others out. The engine session is dropped on its own by the logout API and by
+   * the 401 recovery path, never by this action.
    * Switching to the fallback resets the view, exactly as choosing another data
    * source does.
    */
@@ -907,6 +908,62 @@ export function useAppState() {
       throw new Error('Only a remote dataset can be disconnected.');
     }
     await apiDeleteDataset(activeId);
+
+    /*
+     * A runtime dataset is rebuilt from a workbook data source, so removing only
+     * the server registration leaves the workbook claiming a fact cube the
+     * server no longer has: the toolbar keeps its Table selector and every sheet
+     * rooted at that table renders nothing. Take the fact cube out of the data
+     * source as well, and drop the data source once its last cube is gone.
+     *
+     * A dataset registered through the older connect-time flow has no data
+     * source; there is nothing to edit in that case.
+     */
+    if (activeName) {
+      const sources = state.workbook.dataSources ?? [];
+      const source =
+        sources.find(
+          (entry) =>
+            entry.id === state.workbook.activeDataSourceId &&
+            entry.factTables.some((table) => table.name === activeName),
+        ) ?? sources.find((entry) => entry.factTables.some((table) => table.name === activeName));
+      if (source) {
+        const removedTableIds = new Set(
+          source.factTables.filter((table) => table.name === activeName).map((table) => table.id),
+        );
+        const factTables = source.factTables.filter((table) => table.name !== activeName);
+        const dataSources =
+          factTables.length > 0
+            ? sources.map((entry) =>
+                entry.id === source.id
+                  ? {
+                      ...entry,
+                      factTables,
+                      defaultTableId:
+                        entry.defaultTableId && removedTableIds.has(entry.defaultTableId)
+                          ? factTables[0].id
+                          : entry.defaultTableId,
+                    }
+                  : entry,
+              )
+            : sources.filter((entry) => entry.id !== source.id);
+        const activeDataSourceId = dataSources.some(
+          (entry) => entry.id === state.workbook.activeDataSourceId,
+        )
+          ? state.workbook.activeDataSourceId
+          : null;
+        const sheets = state.workbook.sheets.map((sheet) =>
+          sheet.tableId && removedTableIds.has(sheet.tableId)
+            ? { ...sheet, tableId: undefined }
+            : sheet,
+        );
+        dispatch({
+          type: 'workbook/updated',
+          workbook: { ...state.workbook, dataSources, activeDataSourceId, sheets },
+        });
+      }
+    }
+
     const datasets = await fetchDatasets();
     dispatch({ type: 'datasets/loaded', datasets });
     const fallback = datasets.find((dataset) => !dataset.engineUrl) ?? datasets[0];
@@ -917,7 +974,7 @@ export function useAppState() {
       dispatch({ type: 'dataset/cleared', datasets });
     }
     return activeName;
-  }, [state.activeDatasetId, state.dataset]);
+  }, [dispatch, state.activeDatasetId, state.dataset, state.workbook]);
 
   /** Adds a field to a shelf using a column's default encoding. */
   const addFieldToShelf = useCallback(

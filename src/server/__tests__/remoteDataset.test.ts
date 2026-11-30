@@ -678,6 +678,164 @@ async function main(): Promise<void> {
     server.close();
   }
 
+  /*
+   * A measure-dimension cube cannot be rebuilt from `sample`: contract §4.1 says
+   * the measure column in a sample carries the stored VALUE, not the member name,
+   * so a local re-aggregation finds no `Sales` column and every measure is null.
+   * That was the live "date buckets with null measures" report. The fallback must
+   * push the grouping at the stored granularity and roll the buckets up.
+   */
+  section('Date levels on a measure-dimension cube are rolled up, not nulled');
+
+  {
+    const measureCatalog = {
+      dataset: 'orders',
+      rowCount: 6,
+      measureDimension: 'Measure',
+      isAttributeTable: false,
+      isSystem: false,
+      columns: [
+        { name: 'month_key', dataType: 'string', cardinality: 6, suggestedKind: 'dimension' },
+        {
+          name: 'Measure',
+          dataType: 'number',
+          logicalType: 'real',
+          cardinality: 1,
+          suggestedKind: 'measure',
+        },
+      ],
+    };
+    const queryBodies: Record<string, unknown>[] = [];
+    let sampleCalls = 0;
+    const { server, port } = await startStub((url, body) => {
+      if (url === '/v1/capabilities') return { body: capabilities };
+      if (url === '/v1/orders') return { body: measureCatalog };
+      if (url.startsWith('/v1/orders/sample')) {
+        sampleCalls += 1;
+        return {
+          body: {
+            columns: ['month_key', 'Measure'],
+            rows: [
+              ['2023-01', 10],
+              ['2023-02', 20],
+              ['2024-01', 30],
+            ],
+            rowCount: 6,
+          },
+        };
+      }
+      if (url.includes('/query')) {
+        queryBodies.push(body ?? {});
+        const groupBy = (body?.groupBy as { name?: string }[] | undefined) ?? [];
+        // Registration reads the measure dimension's members: no measures, domain only.
+        if (groupBy.some((dimension) => dimension.name === 'Measure')) {
+          return {
+            body: {
+              dataset: 'orders',
+              protocolVersion: PROTOCOL_VERSION,
+              columns: [],
+              columnMeta: [],
+              rows: [],
+              dimensionNames: [],
+              measureNames: [],
+              measureLabels: [],
+              domain: { Measure: ['Sales'] },
+              elapsedMs: 1,
+              truncated: false,
+            },
+          };
+        }
+        return {
+          body: {
+            dataset: 'orders',
+            protocolVersion: PROTOCOL_VERSION,
+            columns: ['month_key', 'Sales'],
+            columnMeta: [
+              {
+                name: 'month_key',
+                kind: 'dimension',
+                dataType: 'string',
+                logicalType: 'string',
+                semanticType: 'nominal',
+                defaultAggregation: 'COUNT',
+              },
+              {
+                name: 'Sales',
+                kind: 'measure',
+                dataType: 'number',
+                logicalType: 'real',
+                semanticType: 'quantitative',
+                defaultAggregation: 'SUM',
+              },
+            ],
+            rows: [
+              ['2023-01', 10],
+              ['2023-02', 20],
+              ['2024-01', 30],
+            ],
+            dimensionNames: ['month_key'],
+            measureNames: ['Sales'],
+            measureLabels: ['SUM(Sales)'],
+            domain: {},
+            elapsedMs: 1,
+            truncated: false,
+          },
+        };
+      }
+      return { status: 404, body: { error: 'not found', code: 'unknown_dataset' } };
+    });
+
+    const transport = new HttpEngineTransport({ baseUrl: `http://127.0.0.1:${port}` });
+    const dataset = await createRemoteDataset({
+      name: 'Remote Month Keys',
+      dataset: 'orders',
+      transport,
+    });
+    await dataset.backend.schema();
+
+    const result = await dataset.backend.query({
+      fields: [
+        { name: 'month_key', kind: 'dimension', datePart: 'year' },
+        { name: 'Sales', kind: 'measure', aggregation: 'SUM' },
+      ],
+    });
+    check('the date level returns one row per year', result.table.rowCount === 2,
+      String(result.table.rowCount));
+    check('the buckets are real dates',
+      result.table.columns[0].every((value) => value instanceof Date) &&
+        (result.table.columns[0][0] as Date).toISOString().slice(0, 10) === '2023-01-01',
+      JSON.stringify(result.table.columns[0]));
+    check('the measure is rolled up instead of null',
+      JSON.stringify(result.table.columns[1].map((value) => Number(value))) ===
+        JSON.stringify([30, 30]),
+      JSON.stringify(result.table.columns[1]));
+
+    const pushed = queryBodies.filter((entry) =>
+      ((entry.groupBy as { name?: string }[] | undefined) ?? []).some(
+        (dimension) => dimension.name === 'month_key',
+      ),
+    );
+    check('the engine grouped at the stored granularity',
+      pushed.length === 1 &&
+        (pushed[0].groupBy as { datePart?: string }[])[0].datePart === undefined,
+      JSON.stringify(pushed));
+    check('the fallback never sampled the cube', sampleCalls === 0, String(sampleCalls));
+
+    const avgError = await rejected(() =>
+      dataset.backend.query({
+        fields: [
+          { name: 'month_key', kind: 'dimension', datePart: 'year' },
+          { name: 'Sales', kind: 'measure', aggregation: 'AVG' },
+        ],
+      }),
+    );
+    check('a non-distributive aggregation is refused, not answered with nulls',
+      avgError instanceof ProtocolError && /AVG/.test(avgError.message),
+      avgError?.message ?? '(no error)');
+
+    server.close();
+  }
+
   console.log(`\n${passed} passed, ${failed} failed\n`);
   if (failed > 0) process.exitCode = 1;
 }

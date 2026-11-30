@@ -171,6 +171,7 @@ export function ConnectionDialog({ initial, onClose, onConnected }: ConnectionDi
             className="button-primary"
             onClick={() => void handleConnect()}
             disabled={busy || !url.trim()}
+            data-testid="connect-submit"
           >
             {busy ? 'Connecting…' : 'Connect'}
           </button>

@@ -331,6 +331,18 @@ const setTestIdInput = (testId, value) => evaluate(`(() => {
   return 'ok';
 })()`);
 
+/*
+ * Submits the Connect dialog. The toolbar's "Connect" is earlier in the DOM, so a
+ * plain text match toggles that one and the dialog never connects.
+ */
+const clickConnect = () => evaluate(`(() => {
+  const b = document.querySelector('[data-testid=connect-submit]');
+  if (!b) return 'not found';
+  if (b.disabled) return 'disabled';
+  b.click();
+  return 'ok';
+})()`);
+
 const dialogText = () => evaluate(`document.querySelector('.connect-dialog')?.innerText ?? ''`);
 
 const dropOnAxis = (field, shelf) => evaluate(`(() => {
@@ -389,16 +401,17 @@ try {
   check('the connect dialog is showing', /Connect to an engine/.test(await dialogText()));
   await setInput('connect-url', authEngine.url);
   await sleep(200);
-  check('Test connection is pressed', (await clickButton('Test connection')) === 'ok');
-  await sleep(1500);
+  check('Connect is pressed', (await clickConnect()) === 'ok');
+  await sleep(2000);
 
   const loginGate = await evaluate(`(() => ({
-    gate: Boolean(document.querySelector('[data-testid=engine-auth]')),
+    dialog: Boolean(document.querySelector('.connect-dialog')),
     user: Boolean(document.querySelector('[data-testid=engine-user]')),
     password: Boolean(document.querySelector('[data-testid=engine-password]')),
     submit: Boolean(document.querySelector('[data-testid=engine-login-submit]')),
   }))()`);
-  check('a sign-in gate is shown', loginGate.gate);
+  check('the dialog stays open for the sign-in', loginGate.dialog, JSON.stringify(loginGate));
+  check('a sign-in gate is shown', loginGate.user && loginGate.password, JSON.stringify(loginGate));
   check('with a user field', loginGate.user);
   check('with a password field', loginGate.password);
   check('and a sign-in button', loginGate.submit);
@@ -424,7 +437,7 @@ try {
   );
   console.log('  login error:', JSON.stringify(wrongText));
   check('the engine message is shown', /Invalid user name or password/i.test(wrongText), wrongText);
-  check('the gate stays open', Boolean(await evaluate(`Boolean(document.querySelector('[data-testid=engine-auth]'))`)));
+  check('the gate stays open', Boolean(await evaluate(`Boolean(document.querySelector('[data-testid=engine-user]'))`)));
   check('no session was created in the browser',
     (await evaluate(`Object.keys(sessionStorage).length + Object.keys(localStorage).length`)) === 0);
 
@@ -433,25 +446,33 @@ try {
 
   await setTestIdInput('engine-password', PASSWORD);
   check('Sign in is pressed again', (await clickButton('Sign in')) === 'ok');
-  await sleep(1800);
+  await sleep(3000);
 
   const signedIn = await evaluate(`(() => ({
-    sessionText: document.querySelector('[data-testid=engine-session]')?.textContent ?? '',
-    gate: Boolean(document.querySelector('[data-testid=engine-auth]')),
-    loginForm: Boolean(document.querySelector('[data-testid=engine-user]')),
-    cubeOptions: [...document.querySelectorAll('#connect-dataset option')].map(o => o.value).filter(Boolean),
+    dialog: Boolean(document.querySelector('.connect-dialog')),
+    screen: Boolean(document.querySelector('.data-source-screen')),
+    heading: document.querySelector('.data-source-header h1')?.textContent ?? '',
+    factButtons: [...document.querySelectorAll('.data-source-table-button')].map(b => b.textContent.trim()),
   }))()`);
   console.log('  signed in:', JSON.stringify(signedIn));
-  check('the signed-in user is named', /alice/.test(signedIn.sessionText), signedIn.sessionText);
-  check('the roles are shown', /reader/.test(signedIn.sessionText), signedIn.sessionText);
-  check('the login form is replaced by the signed-in line',
-    !signedIn.loginForm, JSON.stringify(signedIn));
+  check('the dialog closes after signing in', !signedIn.dialog, JSON.stringify(signedIn));
+  check('the Data Source screen opens for the connection', signedIn.screen);
   check('the engine datasets were listed AFTER the sign-in',
-    signedIn.cubeOptions.includes('Sales'), JSON.stringify(signedIn.cubeOptions));
+    signedIn.factButtons.includes('+ Sales'), JSON.stringify(signedIn.factButtons));
+
+  const sessionAfterLogin = await evaluate(`(async () => {
+    const response = await fetch('/api/engine/session?url=' + encodeURIComponent(${JSON.stringify(authEngine.url)}));
+    return { body: await response.json(), status: response.status };
+  })()`);
+  check('the session reports the signed-in user', sessionAfterLogin.body?.user === USER,
+    JSON.stringify(sessionAfterLogin.body));
+  check('and the roles the engine returned',
+    Array.isArray(sessionAfterLogin.body?.roles) && sessionAfterLogin.body.roles.includes('reader'),
+    JSON.stringify(sessionAfterLogin.body?.roles));
 
   const protectedAfterLogin = authEngine.state.requests.filter((request) =>
-    request.url === '/v1/datasets' || request.url === '/v1/Sales');
-  check('every protected request after login carried the bearer token',
+    request.url === '/v1/datasets');
+  check('the cube listing after login carried the bearer token',
     protectedAfterLogin.length > 0 &&
       protectedAfterLogin.every((request) => request.authorization === `Bearer ${TOKEN}`),
     JSON.stringify(protectedAfterLogin.map((r) => r.authorization)));
@@ -459,18 +480,11 @@ try {
   // ------------------------------------------------------------ add + query ---
   section('A registered dataset queries with the token');
 
-  await evaluate(`(() => {
-    const select = document.getElementById('connect-dataset');
-    if (!select) return 'no select';
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(select, 'Sales');
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    return 'ok';
-  })()`);
-  await sleep(400);
-  check('Add dataset is pressed', (await clickButton('Add dataset')) === 'ok');
-  await sleep(3000);
-  check('the connect dialog closes', !(await evaluate(`Boolean(document.querySelector('.connect-dialog'))`)));
+  check('the Sales fact cube is added', (await clickButton('+ Sales')) === 'ok');
+  await sleep(1000);
+  check('the data source is saved', (await clickButton('Save data source')) === 'ok');
+  await sleep(4000);
+  check('the Data Source screen closes', !(await evaluate(`Boolean(document.querySelector('.data-source-screen'))`)));
 
   check('Region is dropped on Columns', (await dropOnAxis('Region', 'columns')) === 'ok');
   await sleep(600);
@@ -567,28 +581,35 @@ try {
     resumed.error.slice(0, 120));
 
   // ----------------------------------------------------------------- logout ---
-  section('Signing out clears the session');
+  section('Signing out drops the session but keeps the data source');
 
-  check('Connect opens again', (await clickButton('Connect')) === 'ok');
-  await sleep(700);
-  await setInput('connect-url', authEngine.url);
-  await sleep(200);
-  check('Test connection is pressed', (await clickButton('Test connection')) === 'ok');
+  check('the Data source screen opens', (await clickButton('Data source')) === 'ok');
   await sleep(1500);
-  const existingSession = await evaluate(
-    `document.querySelector('[data-testid=engine-session]')?.textContent ?? ''`,
+  const signedInLine = await evaluate(
+    `document.querySelector('.data-source-session')?.textContent ?? ''`,
   );
-  check('the probe reports the existing session', /alice/.test(existingSession), existingSession);
+  check('the data source screen names the signed-in user', /alice/.test(signedInLine), signedInLine);
+  check('and shows the roles the engine returned', /reader/.test(signedInLine), signedInLine);
 
   check('Sign out is pressed', (await clickButton('Sign out')) === 'ok');
-  await sleep(1200);
+  await sleep(1500);
   const afterSignOut = await evaluate(`(() => ({
-    form: Boolean(document.querySelector('[data-testid=engine-user]')),
-    cubes: [...document.querySelectorAll('#connect-dataset option')].map(o => o.value).filter(Boolean),
+    line: document.querySelector('.data-source-session')?.textContent ?? '',
+    screen: Boolean(document.querySelector('.data-source-screen')),
+    loginForm: Boolean(document.querySelector('[data-testid=engine-user]')),
   }))()`);
-  check('the sign-in form returns', afterSignOut.form, JSON.stringify(afterSignOut));
-  check('and the protected cube list is cleared', afterSignOut.cubes.length === 0,
-    JSON.stringify(afterSignOut.cubes));
+  console.log('  after sign-out:', JSON.stringify(afterSignOut));
+  check('the screen reports the sign-out', /Signed out/.test(afterSignOut.line), afterSignOut.line);
+  check('it stays on the data source', afterSignOut.screen, JSON.stringify(afterSignOut));
+  check('signing out does not open a password form', !afterSignOut.loginForm);
+
+  const droppedSession = await evaluate(`(async () => {
+    const response = await fetch('/api/engine/session?url=' + encodeURIComponent(${JSON.stringify(authEngine.url)}));
+    return { body: await response.json(), status: response.status };
+  })()`);
+  check('the server no longer holds a session',
+    droppedSession.body?.authenticated === false, JSON.stringify(droppedSession.body));
+
   await clickButton('Cancel');
   await sleep(500);
 
@@ -599,17 +620,16 @@ try {
   await sleep(700);
   await setInput('connect-url', openEngine.url);
   await sleep(200);
-  check('Test connection is pressed', (await clickButton('Test connection')) === 'ok');
-  await sleep(1600);
+  check('Connect runs', (await clickConnect()) === 'ok');
+  await sleep(2500);
   const anonymous = await evaluate(`(() => ({
-    gate: Boolean(document.querySelector('[data-testid=engine-auth]')),
     loginForm: Boolean(document.querySelector('[data-testid=engine-user]')),
-    text: document.querySelector('.connect-dialog')?.innerText ?? '',
+    screen: Boolean(document.querySelector('.data-source-screen')),
+    factButtons: [...document.querySelectorAll('.data-source-table-button')].map(b => b.textContent.trim()),
   }))()`);
-  check('no sign-in gate appears', !anonymous.gate && !anonymous.loginForm,
-    JSON.stringify({ gate: anonymous.gate, loginForm: anonymous.loginForm }));
-  check('and the engine still answers', /Engine responded/.test(anonymous.text),
-    anonymous.text.slice(0, 120));
+  check('no sign-in gate appears', !anonymous.loginForm, JSON.stringify(anonymous));
+  check('and the engine is connectable', anonymous.screen && anonymous.factButtons.length > 0,
+    JSON.stringify(anonymous.factButtons));
   await clickButton('Cancel');
   await sleep(400);
 

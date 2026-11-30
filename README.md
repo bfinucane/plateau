@@ -340,7 +340,7 @@ npm run serve    # http://127.0.0.1:5177
 ### Verifying it works
 
 ```bash
-npm test         # 913 unit checks, 27 suites
+npm test         # 919 unit checks, 27 suites
 npm run typecheck
 ```
 
@@ -386,15 +386,15 @@ node e2e/verify-viz.mjs        # 49 checks: scatter axes, trend-line fit, heat m
 node e2e/verify-sort.mjs       # 15 checks: Sort control reaches the engine; axis orientation
 node e2e/verify-treemap.mjs    # 16 checks: treemap hierarchy, tooltip paths, Detail guard
 node e2e/verify-dashboard.mjs  # 29 checks: panels, independent queries, resize, swap, persistence
-node e2e/verify-connect.mjs    # 97 checks: connect dialog, capability gating, pushed-down fields, null cells, filter scopes, system cubes, disconnect/reconnect
+node e2e/verify-connect.mjs    # 104 checks: connect dialog, Data Source save, capability gating, pushed-down fields, null cells, filter scopes, system cubes, disconnect/reconnect
 node e2e/verify-tablecalc.mjs  # 14 checks: table calculations in the real UI
 node e2e/verify-split.mjs      # 16 checks: split panes
 node e2e/verify-measuresplit.mjs # 26 checks: one pane per measure
 node e2e/verify-retry.mjs      # 13 checks: a failed query is recoverable
 node e2e/verify-workbook.mjs   # 97 checks: save, start-up restore, menu, JSON files, calculation drafts across a restart, bins, sets and groups
 node e2e/verify-test-set.mjs   # 28 checks: opens workbooks/test-set.json, renders every sheet, checks the tab strip
-node e2e/verify-join.mjs       # 38 checks: joins against the real engine; skips without it
-node e2e/verify-auth.mjs       # 45 checks: authRequired gate, login, bearer on every call, expiry re-sign-in, no token in the browser
+node e2e/verify-join.mjs       # 38 checks: joins against a SEEDED engine (Sales + RegionAttr); skips without one, and without credentials on an auth engine
+node e2e/verify-auth.mjs       # 50 checks: authRequired gate, login, bearer on every call, expiry re-sign-in, sign-out, no token in the browser
 node e2e/capture-marks.mjs     # regenerates heat map / waterfall / scatter screenshots
 # Real-engine smoke test: read-only wire checks against a running engine
 node scripts/verify-engine.mjs http://127.0.0.1:8080
@@ -409,7 +409,7 @@ writes nothing. If the engine requires authentication it checks the 401 first, t
 skips the protected checks unless `PLATEAU_ENGINE_USER` and `PLATEAU_ENGINE_PASSWORD`
 are set — a skip is reported, never counted as a pass.
 
-Total: **1482 checks** — 913 unit, 569 browser, plus 33 real-engine wire checks.
+Total: **1495 checks** — 919 unit, 543 browser (15 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
 
 | Unit suite | Checks | Covers |
 | --- | --- | --- |
@@ -417,7 +417,7 @@ Total: **1482 checks** — 913 unit, 569 browser, plus 33 real-engine wire check
 | LOD | 45 | `FIXED`/`INCLUDE`/`EXCLUDE` parsing and filter ordering |
 | protocol | 58 | **local/remote parity**, wire shapes, LOD fallback, capability negotiation, ORDER BY output naming |
 | http transport | 40 | request encoding, error mapping (all contract v1 codes), timeouts, doc/code consistency |
-| remote dataset | 54 | registration, failure modes, queries, pushed-down calculated fields, client-side date bucketing, measure-dimension expansion, dimension-only duplicate collapse, multi-join requests |
+| remote dataset | 60 | registration, failure modes, queries, pushed-down calculated fields, client-side date bucketing (including measure-cube roll-up), measure-dimension expansion, dimension-only duplicate collapse, multi-join requests |
 | query validation | 17 | unknown field names are refused, local and remote |
 | capability gating | 47 | filter operators, per-scope reports (measure scope closed under contract v1), row caps, formula vocabulary |
 | table calculations | 51 | partitions, addressing, null handling |
@@ -425,7 +425,7 @@ Total: **1482 checks** — 913 unit, 569 browser, plus 33 real-engine wire check
 | split | 35 | partitioning, ordering, refusals |
 | axis selection | 36 | dimensions beat measures; panel fields skipped; nesting to any depth |
 | capability menus | 33 | aggregations, filter operators and per-scope lists, never lying about the current value |
-| workbook file | 78 | round trip, hand-authored files, refusals, repairs, calculation drafts, reference lines, sets, forecasts, workbook-owned connections/data sources |
+| workbook file | 79 | round trip, hand-authored files, refusals, repairs, calculation drafts, reference lines, sets, forecasts, workbook-owned connections/data sources |
 | calculation drafts | 23 | identity, dataset binding, missing-on-server planning |
 | reference lines | 11 | value axis, horizontal orientation, marks without a value axis |
 | bins | 30 | bin arithmetic evaluated per row, width validation, suggestions, offered fields |
@@ -748,7 +748,7 @@ them as zeros — a trend line fitted through `(0, 0)` looks reasonable and is w
   trend projection, not a statistical model — the engine is not asked to forecast.
 - A 14-sheet starter test set that renders every mark family, checked sheet-by-sheet
   in the browser
-- 1482 checks green (913 unit, 569 browser)
+- 1495 checks green (919 unit, 543 browser; `verify-join` is conditional)
 
 ### Connecting to an engine
 
@@ -786,39 +786,41 @@ request encoding, status handling and timeouts are genuinely exercised.
 
 ### Connecting from the UI
 
-**Connect…** in the command bar opens the connection dialog.
+**Connect** in the command bar opens the connection dialog.
 
-![Connecting to an engine](docs/screenshots/32-connect-probed.png)
+![Connecting to an engine](docs/screenshots/69-connect-dialog.png)
 
-The flow is probe-then-connect rather than a single submit, so you learn whether
-the engine is up and what it can actually do *before* committing:
+The dialog collects only the engine URL and an optional display name. It probes when
+**Connect** is pressed: an unreachable engine is reported inside the dialog as
+information, not an error, and an engine that requires a sign-in shows the form before
+any protected request is fired.
 
-- **Test** reports reachability and the engine's capabilities. An unreachable
-  engine is rendered as information, not an error — a server being down is a
-  normal answer to "is it up?".
-- **Capability reporting is specific.** An engine without LOD support says
-  `COMPUTED BY PLATEAU` rather than looking identical to one that has it, and an
-  approximate `COUNTD` is labelled as such.
-- **Unsupported aggregations are named up front**, so a missing feature reads as
-  "this engine does not do that" rather than "this is broken" — and once connected
-  the pill editor offers only what the engine implements.
-- **The filter shelf follows the same rule**: a categorical filter offers Include but
-  not Exclude when the engine lacks `notIn`, and a numeric filter offers only the
-  modes the engine implements — or says plainly that it implements none.
+Connecting opens the workbook-owned **Data source** screen, which lists the engine's
+fact cubes and attribute cubes:
+
+![Choosing the fact cubes for a data source](docs/screenshots/70-data-source.png)
+
+- **A data source may hold several unjoined fact cubes.** Each is an independent sheet
+  root; a sheet stores its fact table, and the toolbar's **Table** selector changes it
+  for that sheet. Attribute cubes are attached to a fact cube through their conformed
+  dimension — they are never roots.
+- **Capability reporting stays specific where it is used.** The pill editor offers only
+  the aggregations the engine reports, the filter shelf hides operators it does not
+  implement (and says why), and the calculated-field dialog offers only the engine's
+  functions. An engine's hint never overrides client policy.
 - **Calculated fields work on the remote dataset** when the formula aggregates
   (`SUM([Profit]) / SUM([Sales])`) and the engine can evaluate its functions;
   row-level formulas, LOD formulas and unimplemented functions are refused in the
   dialog with the reason.
-- **Connect** registers the dataset, which then behaves like any other data
-  source — fields in the pane, drag onto shelves, charts render.
-- **Disconnect and Reconnect** sit beside Connect while a remote source is active.
-  Disconnect removes that registration and switches to another local dataset when
-  one exists (otherwise the workspace returns to its empty state);
-  other datasets are untouched, and the engine session stays signed in (the
-  dialog's **Sign out** owns that). Reconnect opens Connect with the engine URL,
-  cube name and display name already filled in, which is also the recovery path
-  after an engine restart — the old registration and token are gone, so confirm
-  the prefilled values and the source comes back.
+- **Disconnect** sits beside Connect while a remote fact cube is active (with or without
+  a saved data source). It removes that fact cube from its data source and unregisters
+  it, then switches to another local dataset when one exists; other fact cubes are
+  untouched. The engine session stays signed in — the Data Source screen's **Sign out**
+  owns that.
+- **Recovery.** After a Plateau restart the workbook still holds the data source:
+  **Data source → Save data source** rebuilds the registrations. After an *engine*
+  restart the token is gone too, so **Connect** with the same URL (which reuses the
+  saved connection and asks for a sign-in), then **Data source → Save data source**.
 
 ![A chart built on a remote dataset](docs/screenshots/34-connect-chart.png)
 
