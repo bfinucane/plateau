@@ -28,6 +28,7 @@ import { TABLE_CALC_META } from './tableCalcs';
 import {
   AGGREGATIONS,
   DASHBOARD_COLUMNS,
+  HEAT_PALETTES,
   MARK_TYPES,
   type Dashboard,
   type DashboardPanel,
@@ -498,8 +499,17 @@ function normaliseSheet(
     sheet.tableId = value.tableId.trim();
   }
   if (value.splitMeasures === true) sheet.splitMeasures = true;
-  if (typeof value.palette === 'number' && Number.isFinite(value.palette)) {
-    sheet.palette = value.palette;
+  if (value.palette !== undefined) {
+    if (
+      typeof value.palette === 'number' &&
+      HEAT_PALETTES.some((entry) => entry.id === value.palette)
+    ) {
+      sheet.palette = value.palette;
+    } else {
+      warnings.push(
+        `Sheet "${name}" had an unknown colour scale, so the default blue ramp is used.`,
+      );
+    }
   }
   if (value.lineStyle !== undefined) {
     if (value.lineStyle === 'curved' || value.lineStyle === 'step' || value.lineStyle === 'straight') {

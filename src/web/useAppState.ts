@@ -93,6 +93,7 @@ type Action =
   | { type: 'sheet/renamed'; sheetId: string; name: string }
   | { type: 'sheet/mark'; sheetId: string; mark: MarkType }
   | { type: 'sheet/lineStyle'; sheetId: string; lineStyle?: LineStyle }
+  | { type: 'sheet/palette'; sheetId: string; palette: number }
   | { type: 'sheet/paneSplit'; sheetId: string; paneBy?: string }
   | { type: 'sheet/measureSplit'; sheetId: string; splitMeasures: boolean }
   | { type: 'sheet/referenceLines'; sheetId: string; referenceLines: ReferenceLine[] }
@@ -364,6 +365,16 @@ function reducer(state: State, action: Action): State {
 
     case 'sheet/renamed':
       return mapSheet(state, action.sheetId, (sheet) => ({ ...sheet, name: action.name }));
+
+    case 'sheet/palette':
+      return mapSheet(state, action.sheetId, (sheet) => {
+        // Blue is the default (id 0), so only a deliberate choice is persisted.
+        if (action.palette === 0) {
+          const { palette: _dropped, ...rest } = sheet;
+          return rest;
+        }
+        return { ...sheet, palette: action.palette };
+      });
 
     case 'sheet/mark':
       return mapSheet(state, action.sheetId, (sheet) => ({ ...sheet, mark: action.mark }));

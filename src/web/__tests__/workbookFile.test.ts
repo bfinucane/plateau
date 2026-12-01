@@ -77,6 +77,7 @@ function fixture(): WorkbookState {
   const second = createSheet('Trend');
   second.mark = 'line';
   second.lineStyle = 'curved';
+  second.palette = 3;
   second.shelves.columns = [{ id: 'enc-2', field: 'Order Date', kind: 'dimension', datePart: 'month' }];
   second.shelves.rows = [
     {
@@ -165,6 +166,8 @@ section('A round trip loses nothing');
   check('small multiples survive', workbook.sheets[0].paneBy === 'Region');
   check('line style survives', workbook.sheets[1].lineStyle === 'curved',
     String(workbook.sheets[1].lineStyle));
+  check('the heat-map colour scale survives', workbook.sheets[1].palette === 3,
+    String(workbook.sheets[1].palette));
   check('dashboards survive with their panels',
     workbook.dashboards.length === 1 && workbook.dashboards[0].panels.length === 2,
     JSON.stringify(workbook.dashboards.map((dashboard) => dashboard.panels.length)));
@@ -467,6 +470,7 @@ section('A hand-written sheet is normalised, not rejected');
             ],
           },
           filters: [{ field: 'Region', operator: 'sideways' }],
+          palette: 99,
         },
       ],
     }),
@@ -482,6 +486,9 @@ section('A hand-written sheet is normalised, not rejected');
     sheet.shelves.rows[1].aggregation === 'SUM', sheet.shelves.rows[1].aggregation);
   check('an unknown filter operator drops the filter and says so',
     sheet.filters.length === 0 && warnings.some((warning) => /operator/i.test(warning)),
+    JSON.stringify(warnings));
+  check('an unknown colour scale falls back to blue and says so',
+    sheet.palette === undefined && warnings.some((warning) => /colour scale/i.test(warning)),
     JSON.stringify(warnings));
 }
 

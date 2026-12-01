@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { getDragPayload, hasDragPayload, type DragPayload } from '../dnd';
 import {
+  HEAT_PALETTES,
   LINE_STYLES,
   MARK_TYPES,
   type Encoding,
@@ -46,6 +47,11 @@ interface MarksCardProps {
   /** True when the effective mark is line or area. */
   lineStyleAvailable: boolean;
   onLineStyleChange: (style: LineStyle) => void;
+  /** Heat-map colour ramp index; absent means the default blue. */
+  heatPalette?: number;
+  /** True when the effective mark is a heat map. */
+  heatPaletteAvailable: boolean;
+  onHeatPaletteChange: (palette: number) => void;
 }
 
 /** Formatting for the reference-line list; the chart formats its own labels. */
@@ -83,6 +89,9 @@ export function MarksCard({
   lineStyle,
   lineStyleAvailable,
   onLineStyleChange,
+  heatPalette,
+  heatPaletteAvailable,
+  onHeatPaletteChange,
 }: MarksCardProps) {
   const [lineValue, setLineValue] = useState('');
   const [lineLabel, setLineLabel] = useState('');
@@ -152,6 +161,25 @@ export function MarksCard({
               {LINE_STYLES.map((style) => (
                 <option key={style.id} value={style.id} title={style.hint}>
                   {style.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+
+      {heatPaletteAvailable && (
+        <div className="marks-split marks-heat-palette">
+          <label>
+            <span>Color scale</span>
+            <select
+              value={heatPalette ?? 0}
+              onChange={(event) => onHeatPaletteChange(Number(event.target.value))}
+              title="Sequential colour ramp for the heat map"
+            >
+              {HEAT_PALETTES.map((entry) => (
+                <option key={entry.id} value={entry.id} title={entry.hint}>
+                  {entry.label}
                 </option>
               ))}
             </select>

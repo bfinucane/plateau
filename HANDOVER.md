@@ -13,14 +13,14 @@ below was measured, not remembered.
 
 | | |
 |---|---|
-| Commits | 70 total; takeover `bda39ab` + docs follow-up; tree clean |
+| Commits | 71 total; takeover `bda39ab`, heat-map palettes on top; tree clean |
 | Source | 77 files in `src/`, ~31,000 lines |
-| Unit tests | **919 checks**, 27 suites, all passing |
-| Browser tests | **543 checks**, 15 harnesses, all passing; `verify-join` is conditional (38 checks) |
+| Unit tests | **924 checks**, 27 suites, all passing |
+| Browser tests | **546 checks**, 15 harnesses, all passing; `verify-join` is conditional (38 checks) |
 | Engine wire | `scripts/verify-engine.mjs`: **33 checks** with credentials; 10 public + 1 skip without |
 | Contract | **suite contract v1**, pinned 2026-10-28, **Tier T2**, T4 not adopted |
-| Screenshots | 64, in `docs/screenshots/` |
-| Bundle | `index-8-qsMNaR.js` (app) + `echarts`/`react` vendor chunks |
+| Screenshots | 65, in `docs/screenshots/` |
+| Bundle | `index-Dediozfg.js` (app) + `echarts`/`react` vendor chunks |
 | Workbooks | `workbooks/test-set.json` — 14 sheets + dashboard, used by a harness |
 | Remote | `origin` → https://github.com/bfinucane/plateau.git |
 | Engine | separate tree `Patricia/olap_engine`, HEAD `ef6302c` when last verified |
@@ -1138,6 +1138,29 @@ engine still reports `month_key` as `string` (the saved database has no date rol
 the operator's `.date month_key month` + `.save` remains the root fix; until then the
 new fallback computes the buckets instead of nulling them.
 
+### 8.30 Heat-map colour scales (2026-12-01)
+
+The heat map's ramp was the hard-coded `SEQUENTIAL` blue. `Sheet.palette` existed in
+the sheet model and was carried by workbook files, but nothing read or set it. It is
+now the per-sheet heat-map ramp:
+
+- `HEAT_PALETTES` in `viewModel.ts`: **Blue** (id 0, the default), **Red-Yellow-Green**
+  (1), **Viridis** (2), **Warm** (3), **Grayscale** (4), each with a hint.
+- The Marks card shows a **Color scale** select when the effective mark is a heat map.
+  The `sheet/palette` reducer stores the choice; the default blue is dropped from the
+  saved sheet, exactly as `straight` is for line style.
+- `buildHeatmap` uses the chosen ramp for `visualMap.inRange.color`, so the cells and
+  the legend agree. An absent, unknown or future id falls back to blue.
+- The workbook reader accepts only a known id and warns on an unknown one; the
+  round trip already carried `palette`.
+- Tests: `axisNesting` +3 (default blue, Red-Yellow-Green recolours the visual map,
+  unknown id falls back), `workbookFile` +2 (round trip, unknown warning), and
+  `verify-viz` +3 (default ramp, control offered, live recolour).
+
+Evidence: unit **924 / 27**, typecheck clean; browser **546 checks / 15 harnesses**;
+bundle `index-Dediozfg.js`; screenshot `72-heatmap-red-yellow-green.png`. Client-only —
+no contract or wire change.
+
 ---
 
 ## 9. Traps
@@ -1218,7 +1241,7 @@ new fallback computes the buckets instead of nulling them.
 
 ```powershell
 cd tableau-clone
-node scripts/test.mjs                                   # 919 unit checks
+node scripts/test.mjs                                   # 924 unit checks
 npm run test:server                                     # terminal 2: test fixture on :5177
 node e2e/verify-ui.mjs http://127.0.0.1:5177/ "C:/Program Files/Google/Chrome/Application/chrome.exe"
 node scripts/verify-engine.mjs http://127.0.0.1:8080     # 33 wire checks with credentials; 10 + skip without
@@ -1226,13 +1249,13 @@ node scripts/verify-engine.mjs http://127.0.0.1:8080     # 33 wire checks with c
 
 Suites: `engine` 77, `lod` 45, `protocol` 58, `httpTransport` 40, `remoteDataset` 60,
 `queryValidation` 17, `capabilityGating` 47, `tableCalcs` 51, `workbookBackup` 14,
-`split` 35, `axisSelection` 36, `aggregationMenu` 33, `workbookFile` 79,
+`split` 35, `axisSelection` 36, `aggregationMenu` 33, `workbookFile` 81,
 `calculationDrafts` 23, `referenceLines` 11, `bins` 30, `setsGroups` 27, `forecast` 30,
-`nullCells` 22, `markInference` 7, `axisNesting` 39, `join` 36, `joinSelection` 12,
+`nullCells` 22, `markInference` 7, `axisNesting` 42, `join` 36, `joinSelection` 12,
 `joinAPI` 16, `engineAuth` 30, `dateDimension` 18, `joinAlias` 26.
 
 Browser harnesses: `verify-ui` 43, `verify-lod` 14, `verify-marks` 29, `verify-viz`
-49, `verify-sort` 15, `verify-treemap` 16, `verify-dashboard` 29, `verify-connect` 104,
+52, `verify-sort` 15, `verify-treemap` 16, `verify-dashboard` 29, `verify-connect` 104,
 `verify-tablecalc` 14, `verify-split` 16, `verify-measuresplit` 26, `verify-retry` 13,
 `verify-workbook` 97, `verify-test-set` 28, `verify-auth` 50, `verify-join` 38
 (conditional: needs an engine seeded with `Sales` + `RegionAttr`, and
@@ -1249,7 +1272,8 @@ is worth showing.
 
 ## 11. Provenance
 
-70 commits in total. The latest two are the 2026-11-30 takeover (code `bda39ab` plus
-this docs follow-up); the history before it is described by earlier sessions' commit
-messages, which record what went wrong as well as what was built — including four test
-mistakes and one place where a fix was worse than the bug.
+71 commits in total. The latest three are the 2026-11-30 takeover (`bda39ab`), its
+docs follow-up (`48d7454`) and the heat-map colour-scale change; the history before
+them is described by earlier sessions' commit messages, which record what went wrong
+as well as what was built — including four test mistakes and one place where a fix was
+worse than the bug.

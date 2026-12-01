@@ -11,6 +11,7 @@ import {
   pillLabel,
   sortDirection,
   ENCODING_SHELVES,
+  HEAT_PALETTES,
   type Encoding,
   type ShelfId,
   type Sheet,
@@ -43,17 +44,17 @@ export const TABLEAU10 = [
 ];
 
 /** Sequential palette used for continuous colour encodings. */
-export const SEQUENTIAL = [
-  '#f7fbff',
-  '#deebf7',
-  '#c6dbef',
-  '#9ecae1',
-  '#6baed6',
-  '#4292c6',
-  '#2171b5',
-  '#08519c',
-  '#08306b',
-];
+export const SEQUENTIAL = HEAT_PALETTES[0].colors;
+
+/** The ramp chosen for a heat map; an absent or unknown index means blue. */
+function heatPalette(sheet: Sheet | undefined): string[] {
+  const index = sheet?.palette;
+  const entry =
+    typeof index === 'number'
+      ? HEAT_PALETTES.find((candidate) => candidate.id === index)
+      : undefined;
+  return (entry ?? HEAT_PALETTES[0]).colors;
+}
 
 export interface ChartBuildResult {
   option: Record<string, unknown>;
@@ -1887,7 +1888,7 @@ function buildHeatmap(
         top: 'middle',
         itemWidth: 12,
         itemHeight: 90,
-        inRange: { color: SEQUENTIAL },
+        inRange: { color: heatPalette(sheet) },
         text: [measureField, ''],
         textStyle: { fontSize: 10, color: '#5b6472' },
         formatter: (value: number) => formatNumber(value),

@@ -48,6 +48,102 @@ export const LINE_STYLES: { id: LineStyle; label: string; hint: string }[] = [
   { id: 'step', label: 'Step', hint: 'Hold each value until the next point (step line)' },
 ];
 
+/**
+ * Sequential colour ramps for a heat map.
+ *
+ * Presentation only: the engine never sees a colour. `Sheet.palette` is the
+ * chosen `id`; absent means the first entry (the historical blue ramp).
+ */
+export const HEAT_PALETTES: {
+  id: number;
+  label: string;
+  hint: string;
+  colors: string[];
+}[] = [
+  {
+    id: 0,
+    label: 'Blue',
+    hint: 'The default single-hue blue ramp',
+    colors: [
+      '#f7fbff',
+      '#deebf7',
+      '#c6dbef',
+      '#9ecae1',
+      '#6baed6',
+      '#4292c6',
+      '#2171b5',
+      '#08519c',
+      '#08306b',
+    ],
+  },
+  {
+    id: 1,
+    label: 'Red-Yellow-Green',
+    hint: 'Red for low values, yellow in the middle, green for high values',
+    colors: [
+      '#a50026',
+      '#d73027',
+      '#f46d43',
+      '#fdae61',
+      '#fee08b',
+      '#ffffbf',
+      '#d9ef8b',
+      '#a6d96a',
+      '#66bd63',
+      '#1a9850',
+    ],
+  },
+  {
+    id: 2,
+    label: 'Viridis',
+    hint: 'Perceptually even, and safe for most colour-vision deficiencies',
+    colors: [
+      '#440154',
+      '#482878',
+      '#3e4989',
+      '#31688e',
+      '#26828e',
+      '#1f9e89',
+      '#35b779',
+      '#6ece58',
+      '#b5de2b',
+      '#fde725',
+    ],
+  },
+  {
+    id: 3,
+    label: 'Warm',
+    hint: 'Pale yellow through orange to deep red',
+    colors: [
+      '#ffffcc',
+      '#ffeda0',
+      '#fed976',
+      '#feb24c',
+      '#fd8d3c',
+      '#fc4e2a',
+      '#e31a1c',
+      '#bd0026',
+      '#800026',
+    ],
+  },
+  {
+    id: 4,
+    label: 'Grayscale',
+    hint: 'Light through dark grey; no colour distinction',
+    colors: [
+      '#f7f7f7',
+      '#e0e0e0',
+      '#c9c9c9',
+      '#b0b0b0',
+      '#969696',
+      '#7a7a7a',
+      '#5c5c5c',
+      '#3d3d3d',
+      '#1f1f1f',
+    ],
+  },
+];
+
 export const MARK_TYPES: { id: MarkType; label: string; hint: string }[] = [
   { id: 'automatic', label: 'Automatic', hint: 'Tableau chooses the mark from the fields you place' },
   { id: 'column', label: 'Bar', hint: 'Vertical bars comparing a measure across categories' },
@@ -117,7 +213,7 @@ export interface Sheet {
   lineStyle?: LineStyle;
   shelves: Record<ShelfId, Encoding[]>;
   filters: Filter[];
-  /** Optional fixed colour palette index. */
+  /** Optional heat-map colour ramp; see `HEAT_PALETTES` (absent = blue). */
   palette?: number;
   /**
    * Dimension to repeat the view by, one pane per distinct value.

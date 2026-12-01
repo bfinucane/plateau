@@ -249,6 +249,39 @@ try {
     Array.isArray(heat.visualMap?.text) && String(heat.visualMap.text[0]).includes('Profit'),
     JSON.stringify(heat.visualMap?.text));
 
+  // The colour ramp is a per-sheet choice; absent means the blue default.
+  const rampOf = (option) => option.visualMap?.inRange?.color ?? [];
+  check('the default heat-map colour scale is blue',
+    Array.isArray(rampOf(heat)) && rampOf(heat)[0] === '#f7fbff', JSON.stringify(rampOf(heat)));
+
+  const paletteControl = await evaluate(`(() => {
+    const select = document.querySelector('.marks-heat-palette select');
+    if (!select) return null;
+    return { options: [...select.options].map(o => o.textContent.trim()), value: select.value };
+  })()`);
+  console.log('  colour scale control:', JSON.stringify(paletteControl));
+  check('a Color scale control is offered for the heat map',
+    Array.isArray(paletteControl?.options) &&
+      paletteControl.options.includes('Red-Yellow-Green'),
+    JSON.stringify(paletteControl));
+
+  await evaluate(`(() => {
+    const select = document.querySelector('.marks-heat-palette select');
+    if (!select) return 'missing';
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+    setter.call(select, '1');
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return 'ok';
+  })()`);
+  await sleep(2600);
+  const recoloured = await readOption();
+  const recolouredRamp = rampOf(recoloured);
+  console.log('  recoloured ramp:', JSON.stringify(recolouredRamp));
+  check('choosing Red-Yellow-Green recolours the heat map',
+    recolouredRamp[0] === '#a50026' && recolouredRamp[recolouredRamp.length - 1] === '#1a9850',
+    JSON.stringify(recolouredRamp));
+  await screenshot('22-heatmap-red-yellow-green.png');
+
   const heatTooltip = await probeTooltip();
   console.log('  heat tooltip:', JSON.stringify(heatTooltip.html));
   check('tooltip names both dimensions and the measure',

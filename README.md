@@ -108,6 +108,12 @@ side; the measure supplies the colour. Both axes are named, the colour scale is
 labelled with the measure, values are printed in the cells while the grid stays
 legible, and the tooltip names the full group plus the measure.
 
+The **Color scale** control on the Marks card chooses the sequential ramp for the
+sheet — Blue (the default), Red-Yellow-Green, Viridis, Warm or Grayscale. The legend
+uses the same ramp, and the choice is saved with the workbook.
+
+![Heat map with the Red-Yellow-Green colour scale](docs/screenshots/72-heatmap-red-yellow-green.png)
+
 ![Heat map](docs/screenshots/20-heatmap.png)
 
 Swapping the shelves swaps the axes, because orientation reads from the shelves
@@ -340,7 +346,7 @@ npm run serve    # http://127.0.0.1:5177
 ### Verifying it works
 
 ```bash
-npm test         # 919 unit checks, 27 suites
+npm test         # 924 unit checks, 27 suites
 npm run typecheck
 ```
 
@@ -382,7 +388,7 @@ The other harnesses, each of which prints `N passed, M failed`:
 ```bash
 node e2e/verify-lod.mjs        # 14 checks: LOD fields through the real UI, incl. filter ordering
 node e2e/verify-marks.mjs      # 29 checks: Color / Size / Label channels, bar stacking, reference lines
-node e2e/verify-viz.mjs        # 49 checks: scatter axes, trend-line fit, heat map orientation, forecast projection, small-multiples label layout
+node e2e/verify-viz.mjs        # 52 checks: scatter axes, trend-line fit, heat map orientation, forecast projection, small-multiples label layout
 node e2e/verify-sort.mjs       # 15 checks: Sort control reaches the engine; axis orientation
 node e2e/verify-treemap.mjs    # 16 checks: treemap hierarchy, tooltip paths, Detail guard
 node e2e/verify-dashboard.mjs  # 29 checks: panels, independent queries, resize, swap, persistence
@@ -409,7 +415,7 @@ writes nothing. If the engine requires authentication it checks the 401 first, t
 skips the protected checks unless `PLATEAU_ENGINE_USER` and `PLATEAU_ENGINE_PASSWORD`
 are set — a skip is reported, never counted as a pass.
 
-Total: **1495 checks** — 919 unit, 543 browser (15 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
+Total: **1503 checks** — 924 unit, 546 browser (15 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
 
 | Unit suite | Checks | Covers |
 | --- | --- | --- |
@@ -425,7 +431,7 @@ Total: **1495 checks** — 919 unit, 543 browser (15 harnesses; `verify-join` is
 | split | 35 | partitioning, ordering, refusals |
 | axis selection | 36 | dimensions beat measures; panel fields skipped; nesting to any depth |
 | capability menus | 33 | aggregations, filter operators and per-scope lists, never lying about the current value |
-| workbook file | 79 | round trip, hand-authored files, refusals, repairs, calculation drafts, reference lines, sets, forecasts, workbook-owned connections/data sources |
+| workbook file | 81 | round trip, hand-authored files, refusals, repairs, calculation drafts, reference lines, sets, forecasts, workbook-owned connections/data sources |
 | calculation drafts | 23 | identity, dataset binding, missing-on-server planning |
 | reference lines | 11 | value axis, horizontal orientation, marks without a value axis |
 | bins | 30 | bin arithmetic evaluated per row, width validation, suggestions, offered fields |
@@ -433,11 +439,13 @@ Total: **1495 checks** — 919 unit, 543 browser (15 harnesses; `verify-join` is
 | forecast | 30 | least-squares fit, projections, date-part labels, chart series |
 | null cells | 22 | absence is not zero, in every mark |
 | mark inference | 7 | a scatter needs a measure on each axis |
-| axis nesting | 36 | line, heat map and treemap show every placed dimension; compact small-multiple axes; value-shelf series |
+| axis nesting | 42 | line, heat map and treemap show every placed dimension; compact small-multiple axes; value-shelf series |
 | engine auth | 30 | public capabilities, login, per-request bearer tokens, 401 drops the session |
-| joins | 35 | join schema, gating, capability refusal, multiple joins, only used joins travel |
-| join selection | 9 | server-side validation of keys, attributes, limits and collisions |
-| join API | 12 | register, edit and clear joins without re-registering; query carries `joins[]` |
+| joins | 36 | join schema, gating, capability refusal, multiple joins, only used joins travel |
+| join selection | 12 | server-side validation of keys, attributes, limits and collisions |
+| join API | 16 | register, edit and clear joins without re-registering; query carries `joins[]` |
+| date dimension | 18 | date typing, granularity, gated `datePart`, range filters, measure-cube roll-up |
+| join aliases | 26 | symmetric qualified names, used-attribute projection, capability gating |
 
 Both browser and transport suites run against the real thing — a loopback HTTP
 server and a real server process — rather than mocked fetches, so the parts that
@@ -748,7 +756,7 @@ them as zeros — a trend line fitted through `(0, 0)` looks reasonable and is w
   trend projection, not a statistical model — the engine is not asked to forecast.
 - A 14-sheet starter test set that renders every mark family, checked sheet-by-sheet
   in the browser
-- 1495 checks green (919 unit, 543 browser; `verify-join` is conditional)
+- 1503 checks green (924 unit, 546 browser; `verify-join` is conditional)
 
 ### Connecting to an engine
 

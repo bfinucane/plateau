@@ -259,6 +259,47 @@ section('A heat map nests every dimension on each shelf');
     JSON.stringify(labels));
 }
 
+// A heat map's colour ramp is a per-sheet choice; absent means the blue default.
+{
+  const sheet = createSheet('Heat palette');
+  sheet.mark = 'heatmap';
+  sheet.shelves.columns = [{ id: 'c-region', field: 'Region', kind: 'dimension' }];
+  sheet.shelves.rows = [{ id: 'r-category', field: 'Category', kind: 'dimension' }];
+  sheet.shelves.size = [{ id: 's-sales', field: 'Sales', kind: 'measure', aggregation: 'SUM' }];
+
+  const result = resultWith(
+    [
+      { name: 'Region', kind: 'dimension' },
+      { name: 'Category', kind: 'dimension' },
+      { name: 'Sum of Sales', kind: 'measure' },
+    ],
+    [
+      ['East', 'Furniture', 10],
+      ['West', 'Office', 20],
+    ],
+  );
+  const rampOf = (built: ReturnType<typeof buildChart>): string[] =>
+    ((built.option as { visualMap?: { inRange?: { color?: string[] } } }).visualMap?.inRange
+      ?.color ?? []) as string[];
+
+  const defaultRamp = rampOf(buildChart(result, sheet, 'heatmap'));
+  check('the heat map defaults to the blue ramp',
+    defaultRamp[0] === '#f7fbff' && defaultRamp[defaultRamp.length - 1] === '#08306b',
+    JSON.stringify(defaultRamp));
+
+  sheet.palette = 1;
+  const chosenRamp = rampOf(buildChart(result, sheet, 'heatmap'));
+  check('choosing Red-Yellow-Green recolours the visual map',
+    chosenRamp[0] === '#a50026' && chosenRamp[chosenRamp.length - 1] === '#1a9850',
+    JSON.stringify(chosenRamp));
+
+  // Hand-edited or future workbooks may name a scale this build does not know.
+  sheet.palette = 99;
+  const fallbackRamp = rampOf(buildChart(result, sheet, 'heatmap'));
+  check('an unknown colour scale falls back to blue',
+    fallbackRamp[0] === '#f7fbff', JSON.stringify(fallbackRamp));
+}
+
 // ---------------------------------------------------------------- treemap ---
 
 interface Tile {

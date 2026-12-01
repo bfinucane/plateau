@@ -1314,6 +1314,11 @@ export function App() {
                 onLineStyleChange={(lineStyle) =>
                   dispatch({ type: 'sheet/lineStyle', sheetId: activeSheet.id, lineStyle })
                 }
+                heatPalette={activeSheet.palette}
+                heatPaletteAvailable={effectiveMark(activeSheet) === 'heatmap'}
+                onHeatPaletteChange={(palette) =>
+                  dispatch({ type: 'sheet/palette', sheetId: activeSheet.id, palette })
+                }
               />
             )}
 
