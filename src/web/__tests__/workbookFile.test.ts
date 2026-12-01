@@ -121,6 +121,10 @@ function fixture(): WorkbookState {
       { id: 'set-furniture', name: 'Furniture only', field: 'Category', members: ['Furniture'] },
       { id: 'set-west', name: 'West and South', field: 'Region', members: ['West', 'South'] },
     ],
+    parameters: [
+      { id: 'param-target', name: 'Target', type: 'number', value: 1000 },
+      { id: 'param-region', name: 'Focus region', type: 'list', value: 'West', allowed: ['West', 'East'] },
+    ],
   };
 }
 
@@ -168,6 +172,14 @@ section('A round trip loses nothing');
     String(workbook.sheets[1].lineStyle));
   check('the heat-map colour scale survives', workbook.sheets[1].palette === 3,
     String(workbook.sheets[1].palette));
+  check('parameters survive with their types and values',
+    workbook.parameters.length === 2 &&
+      workbook.parameters[0]?.name === 'Target' &&
+      workbook.parameters[0]?.value === 1000 &&
+      workbook.parameters[1]?.type === 'list' &&
+      workbook.parameters[1]?.value === 'West' &&
+      JSON.stringify(workbook.parameters[1]?.allowed) === JSON.stringify(['West', 'East']),
+    JSON.stringify(workbook.parameters));
   check('dashboards survive with their panels',
     workbook.dashboards.length === 1 && workbook.dashboards[0].panels.length === 2,
     JSON.stringify(workbook.dashboards.map((dashboard) => dashboard.panels.length)));
@@ -473,6 +485,12 @@ section('A hand-written sheet is normalised, not rejected');
           palette: 99,
         },
       ],
+      parameters: [
+        { name: 'Broken list', type: 'list', value: 'x' },
+        { name: 'A[B]', type: 'number', value: 1 },
+        { name: 'Dup', type: 'number', value: 1 },
+        { name: 'Dup', type: 'number', value: 2 },
+      ],
     }),
   );
   const sheet = workbook.sheets[0];
@@ -490,6 +508,14 @@ section('A hand-written sheet is normalised, not rejected');
   check('an unknown colour scale falls back to blue and says so',
     sheet.palette === undefined && warnings.some((warning) => /colour scale/i.test(warning)),
     JSON.stringify(warnings));
+  check('a list parameter with no values is dropped and reported',
+    !workbook.parameters.some((parameter) => parameter.name === 'Broken list') &&
+      warnings.some((warning) => /list with no values/i.test(warning)),
+    JSON.stringify(warnings));
+  check('a bracketed parameter name is dropped and reported',
+    warnings.some((warning) => /bracket/i.test(warning)), JSON.stringify(warnings));
+  check('a duplicated parameter name is dropped and reported',
+    warnings.some((warning) => /duplicated/i.test(warning)), JSON.stringify(warnings));
 }
 
 section('Duplicate and dangling references are repaired and reported');

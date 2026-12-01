@@ -8,6 +8,7 @@
 
 import type { Aggregation, ColumnInfo, Filter, QueryField, QuerySpec } from './api';
 import type { WorkbookCalculation } from './calculations';
+import type { WorkbookParameter } from './parameters';
 import type { WorkbookSet } from './sets';
 import type { TableCalcSpec } from './tableCalcs';
 
@@ -350,6 +351,15 @@ export interface WorkbookState {
    * across sheets, and filters created from it are refreshed when it is edited.
    */
   sets: WorkbookSet[];
+  /**
+   * Workbook-owned parameters.
+   *
+   * Parameters are named scalars, not columns. Their current values live here and
+   * are substituted into calculated-field formulas before those formulas reach the
+   * server, so changing a value re-registers the affected fields rather than
+   * changing the wire shape.
+   */
+  parameters: WorkbookParameter[];
   /** Engine connections authored in this workbook. One is used for now. */
   connections?: WorkbookConnection[];
   /** Workbook-owned data-source definitions. */

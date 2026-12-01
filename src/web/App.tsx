@@ -38,9 +38,11 @@ import {
   type WorkbookDataSource,
   type WorkbookState,
 } from './viewModel';
+import { formulaReferencesParameter, type WorkbookParameter } from './parameters';
 import { ChartView } from './components/ChartView';
 import { BinsDialog } from './components/BinsDialog';
 import { CalculatedFieldDialog } from './components/CalculatedFieldDialog';
+import { ParameterDialog } from './components/ParameterDialog';
 import { GroupDialog, SetDialog } from './components/SetsGroupsDialogs';
 import { ConnectionDialog } from './components/ConnectionDialog';
 import { DataSourceScreen } from './components/DataSourceScreen';
@@ -83,6 +85,9 @@ export function App() {
   const [calcDialog, setCalcDialog] = useState<{ name?: string; formula?: string; editing?: boolean } | null>(null);
   const [binsOpen, setBinsOpen] = useState(false);
   const [setDialog, setSetDialog] = useState<{ field?: string; editing?: WorkbookSet } | null>(null);
+  const [parameterDialog, setParameterDialog] = useState<{
+    existing?: WorkbookParameter;
+  } | null>(null);
   const [groupDialog, setGroupDialog] = useState<{ field?: string } | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [dataSourceOpen, setDataSourceOpen] = useState(false);
@@ -260,6 +265,7 @@ export function App() {
           // An older saved workbook predates calculation drafts and sets.
           calculations: saved.calculations ?? [],
           sets: saved.sets ?? [],
+          parameters: saved.parameters ?? [],
           connections: saved.connections ?? [],
           dataSources: saved.dataSources ?? [],
           activeDataSourceId: saved.activeDataSourceId ?? null,
@@ -802,6 +808,56 @@ export function App() {
     }
   }, [app, state.dataset, setStatusNow]);
 
+  /*
+   * A parameter's NAME is what calculated fields reference, so a rename or delete
+   * while a draft still uses it would silently break that formula. Refuse until the
+   * field is edited or removed; changing the VALUE is always safe and re-registers
+   * the affected fields.
+   */
+  const parameterInUse = useCallback(
+    (name: string) =>
+      state.workbook.calculations.some((calculation) =>
+        formulaReferencesParameter(calculation.formula, name),
+      ),
+    [state.workbook.calculations],
+  );
+
+  const saveParameter = useCallback(
+    (parameter: WorkbookParameter) => {
+      const previous = state.workbook.parameters.find((entry) => entry.id === parameter.id);
+      if (
+        previous &&
+        previous.name.trim().toLowerCase() !== parameter.name.trim().toLowerCase() &&
+        parameterInUse(previous.name)
+      ) {
+        showStatus(
+          `Cannot rename "${previous.name}": a calculated field still references it. Edit that field first.`,
+        );
+        return;
+      }
+      dispatch({ type: 'parameter/saved', parameter });
+      setParameterDialog(null);
+      showStatus(`Saved parameter "${parameter.name}"`);
+    },
+    [dispatch, parameterInUse, showStatus, state.workbook.parameters],
+  );
+
+  const deleteParameter = useCallback(
+    (parameter: WorkbookParameter) => {
+      if (parameterInUse(parameter.name)) {
+        showStatus(
+          `Cannot delete "${parameter.name}": a calculated field still references it. Edit that field first.`,
+        );
+        return;
+      }
+      if (!window.confirm(`Delete the parameter "${parameter.name}"?`)) return;
+      dispatch({ type: 'parameter/removed', parameterId: parameter.id });
+      setParameterDialog(null);
+      showStatus(`Deleted parameter "${parameter.name}"`);
+    },
+    [dispatch, parameterInUse, showStatus],
+  );
+
   const handleExport = useCallback(() => {
     if (!queryResult) return;
     download(
@@ -1168,11 +1224,29 @@ export function App() {
             search={search}
             onSearch={setSearch}
             onNewCalculatedField={() => setCalcDialog({})}
-            onEditCalculatedField={(column) =>
-              column.isCalculated
-                ? setCalcDialog({ name: column.name, formula: column.formula, editing: true })
-                : setCalcDialog({ formula: `[${column.name}]` })
-            }
+            onEditCalculatedField={(column) => {
+              if (!column.isCalculated) {
+                setCalcDialog({ formula: `[${column.name}]` });
+                return;
+              }
+              /*
+               * The server holds the RESOLVED formula (parameters are literals by
+               * then). Editing must start from the workbook draft, which keeps the
+               * `[Parameter]` reference; otherwise saving an edit would freeze the
+               * value.
+               */
+              const draft = state.workbook.calculations.find(
+                (calculation) =>
+                  calculation.name.toLowerCase() === column.name.toLowerCase() &&
+                  calculation.dataset.toLowerCase() ===
+                    (state.dataset?.name ?? '').toLowerCase(),
+              );
+              setCalcDialog({
+                name: column.name,
+                formula: draft?.formula ?? column.formula,
+                editing: true,
+              });
+            }}
             onRemoveCalculatedField={(name) => {
               void app.deleteCalculated(name).catch(() => undefined);
             }}
@@ -1189,6 +1263,13 @@ export function App() {
             onCreateGroup={(field) => setGroupDialog({ field })}
             canGroup={groupsAvailable}
             groupUnavailableReason={groupsUnavailableReason}
+            parameters={state.workbook.parameters}
+            onNewParameter={() => setParameterDialog({})}
+            onEditParameter={(parameter) => setParameterDialog({ existing: parameter })}
+            onDeleteParameter={deleteParameter}
+            onParameterValue={(id, value) =>
+              dispatch({ type: 'parameter/valueChanged', parameterId: id, value })
+            }
           />
         )}
 
@@ -1558,11 +1639,61 @@ export function App() {
           initialFormula={calcDialog.formula}
           editing={calcDialog.editing}
           capabilities={engineCapabilities}
+          parameters={state.workbook.parameters}
           onClose={() => setCalcDialog(null)}
           onSubmit={async (name, formula, kind) => {
-            await app.createCalculated(name, formula, kind);
-            showStatus(`Created calculated field "${name}"`);
+            const editingName = calcDialog.editing ? calcDialog.name : undefined;
+            if (
+              name.trim().toLowerCase() !== (editingName ?? '').toLowerCase() &&
+              columns.some(
+                (column) =>
+                  column.name.toLowerCase() === name.trim().toLowerCase() &&
+                  column.name.toLowerCase() !== (editingName ?? '').toLowerCase(),
+              )
+            ) {
+              throw new Error(`A field named "${name}" already exists`);
+            }
+            /*
+             * Editing is a replace: the server refuses a second field with the same
+             * name, and a field's formula cannot be mutated in place. Remove the old
+             * one first; if the new registration fails, put the old definition back
+             * so an invalid edit does not silently delete the field.
+             */
+            if (editingName) {
+              try {
+                await app.deleteCalculated(editingName);
+              } catch {
+                // The field may already be gone after a server restart.
+              }
+            }
+            try {
+              await app.createCalculated(name, formula, kind);
+            } catch (error) {
+              if (editingName && calcDialog.formula) {
+                try {
+                  await app.createCalculated(editingName, calcDialog.formula, undefined);
+                } catch {
+                  // The old definition could not be restored; report the new failure.
+                }
+              }
+              throw error;
+            }
+            showStatus(
+              editingName
+                ? `Updated calculated field "${name}"`
+                : `Created calculated field "${name}"`,
+            );
           }}
+        />
+      )}
+
+      {parameterDialog && (
+        <ParameterDialog
+          existing={parameterDialog.existing}
+          parameters={state.workbook.parameters}
+          onSave={saveParameter}
+          onDelete={deleteParameter}
+          onClose={() => setParameterDialog(null)}
         />
       )}
 

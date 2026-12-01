@@ -22,6 +22,7 @@
 
 import type { Aggregation, CellValue, Filter } from './api';
 import { calculationKey, type WorkbookCalculation } from './calculations';
+import type { WorkbookParameter } from './parameters';
 import type { WorkbookSet } from './sets';
 import type { TableCalculation, TableCalcSpec } from './tableCalcs';
 import { TABLE_CALC_META } from './tableCalcs';
@@ -177,6 +178,7 @@ export function parseWorkbookFile(text: string): ParsedWorkbookFile {
   const dashboards = normaliseDashboards(source?.dashboards, sheets, warnings);
   const calculations = normaliseCalculations(source?.calculations, warnings);
   const sets = normaliseSets(source?.sets, warnings);
+  const parameters = normaliseParameters(source?.parameters, warnings);
   const connections = normaliseConnections(source?.connections, warnings);
   const connectionIds = new Set(connections.map((connection) => connection.id));
   const dataSources = normaliseDataSources(source?.dataSources, connectionIds, warnings);
@@ -204,6 +206,7 @@ export function parseWorkbookFile(text: string): ParsedWorkbookFile {
       activeDashboardId,
       calculations,
       sets,
+      parameters,
       connections,
       dataSources,
       activeDataSourceId:
@@ -604,6 +607,112 @@ function normaliseSets(value: unknown, warnings: string[]): WorkbookSet[] {
   });
 
   return sets;
+}
+
+/**
+ * Workbook parameters.
+ *
+ * A parameter is identified by its NAME (formulas reference `[Name]`), so a
+ * duplicate or empty name is dropped with a warning instead of being silently
+ * created and making every reference ambiguous. Values are coerced to the
+ * declared type; a list must carry at least one allowed value.
+ */
+function normaliseParameters(value: unknown, warnings: string[]): WorkbookParameter[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    warnings.push('"parameters" is not a list, so it was ignored.');
+    return [];
+  }
+
+  const parameters: WorkbookParameter[] = [];
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  value.forEach((entry, index) => {
+    if (!isRecord(entry)) {
+      warnings.push(`Parameter ${index + 1} is not an object, so it was ignored.`);
+      return;
+    }
+    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+    if (!name) {
+      warnings.push(`Parameter ${index + 1} has no name, so it was ignored.`);
+      return;
+    }
+    if (name.includes('[') || name.includes(']')) {
+      warnings.push(`Parameter "${name}" has a bracket in its name, so it was ignored.`);
+      return;
+    }
+    if (names.has(name.toLowerCase())) {
+      warnings.push(`Parameter "${name}" is duplicated, so the later one was ignored.`);
+      return;
+    }
+    const type = entry.type;
+    if (type !== 'number' && type !== 'string' && type !== 'boolean' && type !== 'list') {
+      warnings.push(`Parameter "${name}" has an unknown type, so it was ignored.`);
+      return;
+    }
+
+    let id =
+      typeof entry.id === 'string' && entry.id.trim()
+        ? entry.id.trim()
+        : `param-file-${index + 1}`;
+    if (ids.has(id)) id = `${id}-${index + 1}`;
+
+    const allowed = Array.isArray(entry.allowed)
+      ? [
+          ...new Set(
+            entry.allowed.filter((value): value is string => typeof value === 'string'),
+          ),
+        ]
+      : undefined;
+    let parameter: WorkbookParameter;
+    if (type === 'number') {
+      const numeric =
+        typeof entry.value === 'number'
+          ? entry.value
+          : typeof entry.value === 'string' && entry.value.trim() !== ''
+            ? Number(entry.value)
+            : Number.NaN;
+      if (!Number.isFinite(numeric)) {
+        warnings.push(`Parameter "${name}" has no number value, so it was ignored.`);
+        return;
+      }
+      parameter = { id, name, type, value: numeric };
+    } else if (type === 'boolean') {
+      if (typeof entry.value !== 'boolean') {
+        warnings.push(`Parameter "${name}" has no true/false value, so it was ignored.`);
+        return;
+      }
+      parameter = { id, name, type, value: entry.value };
+    } else if (type === 'string') {
+      parameter = {
+        id,
+        name,
+        type,
+        value: typeof entry.value === 'string' ? entry.value : String(entry.value ?? ''),
+      };
+    } else {
+      if (!allowed || allowed.length === 0) {
+        warnings.push(`Parameter "${name}" is a list with no values, so it was ignored.`);
+        return;
+      }
+      const current =
+        typeof entry.value === 'string' && allowed.includes(entry.value)
+          ? entry.value
+          : allowed[0];
+      if (typeof entry.value === 'string' && !allowed.includes(entry.value)) {
+        warnings.push(
+          `Parameter "${name}" had a value outside its list; the first value is used.`,
+        );
+      }
+      parameter = { id, name, type, value: current, allowed };
+    }
+
+    ids.add(id);
+    names.add(name.toLowerCase());
+    parameters.push(parameter);
+  });
+
+  return parameters;
 }
 
 function normaliseReferenceLines(

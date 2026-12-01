@@ -509,6 +509,35 @@ textarea {
   white-space: nowrap;
 }
 
+/* Parameters are workbook values, not drag sources: the row is a control, so it
+   must not look like a field that can go on a shelf. */
+.parameter-row {
+  cursor: default;
+}
+
+.parameter-icon {
+  font-weight: 700;
+  color: var(--accent, #2f6fb3);
+}
+
+.parameter-control {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.parameter-control input[type='number'],
+.parameter-control input[type='text'] {
+  width: 68px;
+  padding: 1px 4px;
+  font-size: 11px;
+}
+
+.parameter-control select {
+  max-width: 92px;
+  font-size: 11px;
+}
+
 .field-badge {
   font-size: 9px;
   text-transform: uppercase;
@@ -1656,6 +1685,11 @@ textarea {
 
 .calc-chip-dimension {
   color: var(--dimension);
+}
+
+.calc-chip-param {
+  color: var(--accent, #2f6fb3);
+  font-weight: 600;
 }
 
 .calc-chip-measure {

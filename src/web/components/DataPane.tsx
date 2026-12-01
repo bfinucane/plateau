@@ -3,10 +3,11 @@
  * measures, with search and calculated-field management.
  */
 
-import { Fragment, useMemo, useState } from 'react';
-import type { ColumnInfo } from './../api';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import type { CellValue, ColumnInfo } from './../api';
 import { setDragPayload } from './../dnd';
 import { memberColumns, type WorkbookSet } from '../sets';
+import type { WorkbookParameter } from '../parameters';
 
 interface DataPaneProps {
   columns: ColumnInfo[];
@@ -29,6 +30,12 @@ interface DataPaneProps {
   onCreateGroup: (field: string) => void;
   canGroup: boolean;
   groupUnavailableReason?: string;
+  /** Workbook-owned parameters. */
+  parameters: WorkbookParameter[];
+  onNewParameter: () => void;
+  onEditParameter: (parameter: WorkbookParameter) => void;
+  onDeleteParameter: (parameter: WorkbookParameter) => void;
+  onParameterValue: (id: string, value: CellValue) => void;
 }
 
 /** Icon glyph hinting at the field's type, mirroring Tableau's field icons. */
@@ -76,11 +83,17 @@ export function DataPane({
   onCreateGroup,
   canGroup,
   groupUnavailableReason,
+  parameters,
+  onNewParameter,
+  onEditParameter,
+  onDeleteParameter,
+  onParameterValue,
 }: DataPaneProps) {
   const [showDimensions, setShowDimensions] = useState(true);
   const [showMeasures, setShowMeasures] = useState(true);
   const [showAttributes, setShowAttributes] = useState(true);
   const [showSets, setShowSets] = useState(true);
+  const [showParameters, setShowParameters] = useState(true);
   const [contextColumn, setContextColumn] = useState<ColumnInfo | null>(null);
 
   const { dimensions, measures, attributesByKey, orphanAttributes } = useMemo(() => {
@@ -376,6 +389,47 @@ export function DataPane({
             </ul>
           )}
         </section>
+
+        {/*
+          Parameters are workbook values, not columns: they are listed after the
+          data so they are never mistaken for a field. Their controls live on the
+          row, so changing a value is one click rather than a dialog round trip.
+        */}
+        <section className="data-section data-section-parameters">
+          <button
+            type="button"
+            className="section-toggle"
+            onClick={() => setShowParameters((v) => !v)}
+            aria-expanded={showParameters}
+          >
+            <span className="caret">{showParameters ? '▾' : '▸'}</span>
+            Parameters
+            <span className="count">{parameters.length}</span>
+          </button>
+          {showParameters && (
+            <>
+              <ul className="field-list">
+                {parameters.length === 0 && (
+                  <li className="empty-note">
+                    Use a parameter in a calculated field, for example [Target].
+                  </li>
+                )}
+                {parameters.map((parameter) => (
+                  <ParameterRow
+                    key={parameter.id}
+                    parameter={parameter}
+                    onEdit={onEditParameter}
+                    onDelete={onDeleteParameter}
+                    onValue={onParameterValue}
+                  />
+                ))}
+              </ul>
+              <button type="button" className="link-button set-new" onClick={onNewParameter}>
+                + New parameter
+              </button>
+            </>
+          )}
+        </section>
       </div>
 
       <footer className="data-pane-footer">
@@ -383,5 +437,104 @@ export function DataPane({
         sets and groups.
       </footer>
     </aside>
+  );
+}
+
+interface ParameterRowProps {
+  parameter: WorkbookParameter;
+  onEdit: (parameter: WorkbookParameter) => void;
+  onDelete: (parameter: WorkbookParameter) => void;
+  onValue: (id: string, value: CellValue) => void;
+}
+
+/**
+ * One parameter and its current-value control.
+ *
+ * Text and number values commit on blur/Enter rather than on every keystroke: a
+ * value change re-registers the calculated fields that use it, so committing each
+ * intermediate string ("1", "10", "100") would fire a query per character.
+ */
+function ParameterRow({ parameter, onEdit, onDelete, onValue }: ParameterRowProps) {
+  const [draft, setDraft] = useState(String(parameter.value ?? ''));
+
+  useEffect(() => {
+    setDraft(String(parameter.value ?? ''));
+  }, [parameter.value]);
+
+  const commitText = () => {
+    if (parameter.type === 'number') {
+      const numeric = Number(draft);
+      if (Number.isFinite(numeric)) {
+        if (numeric !== parameter.value) onValue(parameter.id, numeric);
+      } else {
+        setDraft(String(parameter.value ?? ''));
+      }
+      return;
+    }
+    if (draft !== parameter.value) onValue(parameter.id, draft);
+  };
+
+  return (
+    <li>
+      <div className="field-row parameter-row" title={`Parameter · ${parameter.type}`}>
+        <span className="field-icon parameter-icon">P</span>
+        <span className="field-name">{parameter.name}</span>
+        <span className="parameter-control">
+          {parameter.type === 'boolean' ? (
+            <input
+              type="checkbox"
+              checked={Boolean(parameter.value)}
+              onChange={(event) => onValue(parameter.id, event.target.checked)}
+              title="Current value"
+            />
+          ) : parameter.type === 'list' ? (
+            <select
+              value={String(parameter.value ?? '')}
+              onChange={(event) => onValue(parameter.id, event.target.value)}
+              title="Current value"
+            >
+              {(parameter.allowed ?? []).map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type={parameter.type === 'number' ? 'number' : 'text'}
+              step={parameter.type === 'number' ? 'any' : undefined}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onBlur={commitText}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  commitText();
+                  (event.target as HTMLInputElement).blur();
+                }
+              }}
+              title="Current value"
+            />
+          )}
+        </span>
+        <span className="set-actions">
+          <button
+            type="button"
+            className="link-button"
+            title="Edit parameter"
+            onClick={() => onEdit(parameter)}
+          >
+            ✎
+          </button>
+          <button
+            type="button"
+            className="link-button danger"
+            title="Delete parameter"
+            onClick={() => onDelete(parameter)}
+          >
+            ×
+          </button>
+        </span>
+      </div>
+    </li>
   );
 }

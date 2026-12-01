@@ -134,6 +134,26 @@ tooltip names the size measure and its value.
 Size is read by Circle, Square, Scatter and Treemap marks. On a bar, line, area or
 other mark the Marks card says so instead of silently ignoring the field.
 
+### Parameters
+
+A **parameter** is a workbook-owned named value, not a column. Create one under
+**Parameters** in the data pane, give it a type (number, text, true/false, or a list),
+and reference it in a calculated field as `[Name]`. The formula is resolved to the
+current value before the server sees it; changing the value re-registers the
+dependent fields and re-runs the view, so the same sheet works as a what-if.
+
+![A number parameter and its control](docs/screenshots/74-parameters-control.png)
+
+For example, `SUM([Profit]) * [Multiplier]` with `Multiplier = 3`:
+
+![A calculated field driven by a parameter](docs/screenshots/75-parameters-calculated.png)
+
+The workbook keeps the `[Multiplier]` reference rather than the literal, so the
+parameter travels with the file. Renaming or deleting a parameter a calculated field
+still uses is refused with a reason; change the field first. Parameters are used in
+calculated fields today — filters, reference lines and parameter actions are not
+wired to them yet.
+
 The remaining marks:
 
 ![Monthly trend](docs/screenshots/03-line-monthly.png)
@@ -359,7 +379,7 @@ npm run serve    # http://127.0.0.1:5177
 ### Verifying it works
 
 ```bash
-npm test         # 942 unit checks, 28 suites
+npm test         # 974 unit checks, 29 suites
 npm run typecheck
 ```
 
@@ -414,6 +434,7 @@ node e2e/verify-workbook.mjs   # 97 checks: save, start-up restore, menu, JSON f
 node e2e/verify-test-set.mjs   # 28 checks: opens workbooks/test-set.json, renders every sheet, checks the tab strip
 node e2e/verify-join.mjs       # 38 checks: joins against a SEEDED engine (Sales + RegionAttr); skips without one, and without credentials on an auth engine
 node e2e/verify-auth.mjs       # 50 checks: authRequired gate, login, bearer on every call, expiry re-sign-in, sign-out, no token in the browser
+node e2e/verify-parameters.mjs # 32 checks: create a parameter, use it in a calculated field, change the value, persist across reload
 node e2e/capture-marks.mjs     # regenerates heat map / waterfall / scatter screenshots
 # Real-engine smoke test: read-only wire checks against a running engine
 node scripts/verify-engine.mjs http://127.0.0.1:8080
@@ -428,7 +449,7 @@ writes nothing. If the engine requires authentication it checks the 401 first, t
 skips the protected checks unless `PLATEAU_ENGINE_USER` and `PLATEAU_ENGINE_PASSWORD`
 are set — a skip is reported, never counted as a pass.
 
-Total: **1531 checks** — 942 unit, 556 browser (15 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
+Total: **1595 checks** — 974 unit, 588 browser (16 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
 
 | Unit suite | Checks | Covers |
 | --- | --- | --- |
@@ -444,7 +465,7 @@ Total: **1531 checks** — 942 unit, 556 browser (15 harnesses; `verify-join` is
 | split | 35 | partitioning, ordering, refusals |
 | axis selection | 36 | dimensions beat measures; panel fields skipped; nesting to any depth |
 | capability menus | 33 | aggregations, filter operators and per-scope lists, never lying about the current value |
-| workbook file | 81 | round trip, hand-authored files, refusals, repairs, calculation drafts, reference lines, sets, forecasts, workbook-owned connections/data sources |
+| workbook file | 85 | round trip, hand-authored files, refusals, repairs, calculation drafts, reference lines, sets, forecasts, parameters, workbook-owned connections/data sources |
 | calculation drafts | 23 | identity, dataset binding, missing-on-server planning |
 | reference lines | 11 | value axis, horizontal orientation, marks without a value axis |
 | bins | 30 | bin arithmetic evaluated per row, width validation, suggestions, offered fields |
@@ -459,6 +480,7 @@ Total: **1531 checks** — 942 unit, 556 browser (15 harnesses; `verify-join` is
 | join API | 16 | register, edit and clear joins without re-registering; query carries `joins[]` |
 | date dimension | 18 | date typing, granularity, gated `datePart`, range filters, measure-cube roll-up |
 | join aliases | 26 | symmetric qualified names, used-attribute projection, capability gating |
+| parameters | 28 | literals, quoted-string safety, name/value validation, dependency detection |
 | sized marks | 18 | Circle/Square point area from a measure on Size, colour split, clustered measures, reference lines |
 
 Both browser and transport suites run against the real thing — a loopback HTTP
@@ -770,7 +792,7 @@ them as zeros — a trend line fitted through `(0, 0)` looks reasonable and is w
   trend projection, not a statistical model — the engine is not asked to forecast.
 - A 14-sheet starter test set that renders every mark family, checked sheet-by-sheet
   in the browser
-- 1531 checks green (942 unit, 556 browser; `verify-join` is conditional)
+- 1595 checks green (974 unit, 588 browser; `verify-join` is conditional)
 
 ### Connecting to an engine
 

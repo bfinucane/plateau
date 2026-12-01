@@ -19,6 +19,7 @@ import {
   runQuery,
   setDatasetJoins as apiSetDatasetJoins,
   type Aggregation,
+  type CellValue,
   type ColumnInfo,
   type DatasetMeta,
   type Filter,
@@ -27,11 +28,15 @@ import {
 } from './api';
 import {
   calculationMatchesDataset,
-  planCalculationSync,
   removeCalculation,
   upsertCalculation,
   type WorkbookCalculation,
 } from './calculations';
+import {
+  formulaReferencesParameter,
+  resolveFormulaParameters,
+  type WorkbookParameter,
+} from './parameters';
 import {
   refreshSetFilters,
   removeSet,
@@ -86,6 +91,9 @@ type Action =
     }
   | { type: 'set/saved'; set: WorkbookSet }
   | { type: 'set/removed'; setId: string }
+  | { type: 'parameter/saved'; parameter: WorkbookParameter }
+  | { type: 'parameter/valueChanged'; parameterId: string; value: CellValue }
+  | { type: 'parameter/removed'; parameterId: string }
   | { type: 'sheet/added' }
   | { type: 'sheet/removed'; sheetId: string }
   | { type: 'sheet/selected'; sheetId: string }
@@ -130,6 +138,9 @@ function createInitialWorkbook(): WorkbookState {
     calculations: [],
     // Sets are saved filter definitions; groups are calculated fields, not sets.
     sets: [],
+    // Parameters are named scalars replaced into formulas before the server sees
+    // them; the workbook owns the current value.
+    parameters: [],
     connections: [],
     dataSources: [],
     activeDataSourceId: null,
@@ -296,6 +307,44 @@ function reducer(state: State, action: Action): State {
         workbook: {
           ...state.workbook,
           sets: removeSet(state.workbook.sets, action.setId),
+        },
+      };
+
+    case 'parameter/saved':
+      return {
+        ...state,
+        workbook: {
+          ...state.workbook,
+          parameters: [
+            ...state.workbook.parameters.filter(
+              (parameter) => parameter.id !== action.parameter.id,
+            ),
+            action.parameter,
+          ],
+        },
+      };
+
+    case 'parameter/valueChanged':
+      return {
+        ...state,
+        workbook: {
+          ...state.workbook,
+          parameters: state.workbook.parameters.map((parameter) =>
+            parameter.id === action.parameterId
+              ? { ...parameter, value: action.value }
+              : parameter,
+          ),
+        },
+      };
+
+    case 'parameter/removed':
+      return {
+        ...state,
+        workbook: {
+          ...state.workbook,
+          parameters: state.workbook.parameters.filter(
+            (parameter) => parameter.id !== action.parameterId,
+          ),
         },
       };
 
@@ -1004,7 +1053,14 @@ export function useAppState() {
   const createCalculated = useCallback(
     async (name: string, formula: string, kind?: 'dimension' | 'measure') => {
       if (!state.activeDatasetId) throw new Error('No dataset selected');
-      const result = await apiAddCalculatedField(state.activeDatasetId, name, formula, kind);
+      /*
+       * The server validates and stores concrete formulas, so parameters are
+       * resolved to their current literals here. The WORKBOOK keeps the
+       * parameterised source: that is what lets a value change resolve the formula
+       * again and re-register it with the new value.
+       */
+      const resolved = resolveFormulaParameters(formula, state.workbook.parameters);
+      const result = await apiAddCalculatedField(state.activeDatasetId, name, resolved, kind);
       const dataset = await fetchDataset(state.activeDatasetId);
       dispatch({ type: 'dataset/updated', dataset });
       dispatch({ type: 'datasets/loaded', datasets: await fetchDatasets() });
@@ -1028,7 +1084,7 @@ export function useAppState() {
       }
       return result.column;
     },
-    [state.activeDatasetId, state.dataset],
+    [state.activeDatasetId, state.dataset, state.workbook.parameters],
   );
 
   const deleteCalculated = useCallback(
@@ -1067,11 +1123,32 @@ export function useAppState() {
     );
     if (drafts.length === 0) return;
 
+    /*
+     * Parameters make a draft's CONCRETE formula depend on workbook state, not just
+     * on the draft text. Resolve here and include the result in the sync key, so a
+     * parameter change re-registers the affected fields with the new literal. A
+     * parameterised draft that the server already holds is replaced (remove then
+     * add); a plain draft is only added when missing, as before.
+     */
+    const parameters = state.workbook.parameters;
+    const resolvedDrafts = drafts.map((draft) => {
+      const names = parameters
+        .map((parameter) => parameter.name)
+        .filter((name) => formulaReferencesParameter(draft.formula, name));
+      return {
+        draft,
+        resolved: resolveFormulaParameters(draft.formula, parameters),
+        parameterized: names.length > 0,
+      };
+    });
+
     const syncKey = [
       dataset.id,
       dataset.name.toLowerCase(),
       dataset.engineUrl ?? '',
-      ...drafts.map((draft) => `${draft.name.toLowerCase()}=${draft.formula}`),
+      ...resolvedDrafts.map(
+        (entry) => `${entry.draft.name.toLowerCase()}=${entry.resolved}`,
+      ),
     ].join('|');
     if (calculationSyncRef.current === syncKey) return;
     calculationSyncRef.current = syncKey;
@@ -1079,22 +1156,31 @@ export function useAppState() {
     void (async () => {
       try {
         const registered = await fetchCalculatedFields(dataset.id);
-        const missing = planCalculationSync(
-          drafts,
-          registered.map((field) => field.name),
-        );
-        if (missing.length === 0) return;
-
+        const registeredNames = registered.map((field) => field.name);
+        const registeredSet = new Set(registeredNames.map((name) => name.toLowerCase()));
         const failures: string[] = [];
-        for (const draft of missing) {
+        let changed = false;
+
+        for (const entry of resolvedDrafts) {
+          const { draft, resolved, parameterized } = entry;
+          const isRegistered = registeredSet.has(draft.name.toLowerCase());
+          if (!parameterized && isRegistered) continue;
+
           try {
-            await apiAddCalculatedField(dataset.id, draft.name, draft.formula, draft.kind);
+            if (parameterized && isRegistered) {
+              await apiRemoveCalculatedField(dataset.id, draft.name);
+              changed = true;
+            }
+            await apiAddCalculatedField(dataset.id, draft.name, resolved, draft.kind);
+            changed = true;
           } catch (error) {
             failures.push(
               `"${draft.name}" (${error instanceof Error ? error.message : 'registration failed'})`,
             );
           }
         }
+
+        if (!changed) return;
 
         // Refresh the column list WITHOUT `dataset/selected`: that resets the
         // workbook, and losing every sheet to restore one field would be worse.
@@ -1117,7 +1203,7 @@ export function useAppState() {
         calculationSyncRef.current = null;
       }
     })();
-  }, [state.dataset, state.workbook.calculations]);
+  }, [state.dataset, state.workbook.calculations, state.workbook.parameters]);
 
   /**
    * Saves a set definition.

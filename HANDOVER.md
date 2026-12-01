@@ -13,14 +13,14 @@ below was measured, not remembered.
 
 | | |
 |---|---|
-| Commits | 72 total; takeover `bda39ab`, heat-map palettes and sized points on top; tree clean |
+| Commits | 73 total; takeover `bda39ab`, heat-map palettes, sized points and parameters on top; tree clean |
 | Source | 77 files in `src/`, ~31,000 lines |
-| Unit tests | **942 checks**, 28 suites, all passing |
-| Browser tests | **556 checks**, 15 harnesses, all passing; `verify-join` is conditional (38 checks) |
+| Unit tests | **974 checks**, 29 suites, all passing |
+| Browser tests | **588 checks**, 16 harnesses, all passing; `verify-join` is conditional (38 checks) |
 | Engine wire | `scripts/verify-engine.mjs`: **33 checks** with credentials; 10 public + 1 skip without |
 | Contract | **suite contract v1**, pinned 2026-10-28, **Tier T2**, T4 not adopted |
-| Screenshots | 66, in `docs/screenshots/` |
-| Bundle | `index-Brb0wqm-.js` (app) + `echarts`/`react` vendor chunks |
+| Screenshots | 68, in `docs/screenshots/` |
+| Bundle | `index-CENdiw_R.js` (app) + `echarts`/`react` vendor chunks |
 | Workbooks | `workbooks/test-set.json` — 14 sheets + dashboard, used by a harness |
 | Remote | `origin` → https://github.com/bfinucane/plateau.git |
 | Engine | separate tree `Patricia/olap_engine`, HEAD `ef6302c` when last verified |
@@ -491,8 +491,10 @@ The project is Plateau. The rename is blocked only because the user's browser an
 running processes hold the directory open; it is a `git mv` plus a `start.cmd` check.
 
 ### 8.6 Not built at all, versus Tableau
-Hierarchies, parameters, tooltips configuration, cross-source blending, pivot (the
-engine even has a `Pivot` cube), image/PDF export, stories, RLS. Maps are
+Hierarchies, tooltips configuration, cross-source blending, pivot (the engine even has
+a `Pivot` cube), image/PDF export, stories, RLS. **Parameters now exist (§8.33)** but
+only as calculated-field substitution: parameter-driven filters, reference lines and
+parameter actions are still missing. Maps are
 **deliberately absent** — an earlier request removed them.
 Reference lines exist but only as value-axis annotations (bar family, line, area);
 scatter's two value axes and marks with no value axis are not offered. Bins exist as a
@@ -1187,6 +1189,67 @@ bundle `index-Brb0wqm-.js`; screenshot `73-sized-points.png`. Client-only — no
 contract or wire change. With exactly two measures, the *scatter* x/y form still needs
 a third measure for area; this is the dimension-on-an-axis form.
 
+### 8.32 Date filters are range-only (2026-12-01, parked)
+
+The operator noticed that a date field can be given a **range** filter but not a
+**month** level, even though the date pill offers Year/Quarter/Month. The two are
+different operations:
+
+- The pill's date level is `groupBy[].datePart` (contract §5.2) — it **truncates** a
+  grouped date so each result row is a year/quarter/month. Every row still counts.
+- A filter is a **row predicate applied before grouping**. The `Filter` model has
+  `in`/`notIn`/`equals`/`notEquals`/`gt`/`gte`/`lt`/`lte`/`between`/null verbs; the
+  wire contract (§5.4) adds only the date-*range* verbs on date-typed dimensions.
+  There is no date-part predicate, and `RangeFilterDialog` uses `type="date"` inputs,
+  so a month is typed as its first and last day.
+
+Tableau's date filter has four modes — Range of Dates, Relative Dates, Month/Year and
+Individual Dates. Plateau implements the range subset. Options discussed:
+
+| Option | Buys | Cost |
+| --- | --- | --- |
+| **A. Date level in the filter** (Day/Month/Quarter/Year → one `between` range) | Pick `2023-01`; covers one specific contiguous period | Client-only, no contract change |
+| **B. Relative presets** (this month, last 3 months, YTD) | Tableau's Relative Dates | Client-only; needs a reference “today” |
+| **C. Date-part predicate on the wire** (`filters[].datePart`) | Month/Year filter: all Januaries, multi-select months, month-of-year | Contract change + engine work; needs a handoff |
+| **D. Derived month field** (`MONTH([OrderDate])`) | Reusable month dimension | Local only today; remote needs C |
+
+Decision: **leave it as is for now**; revisit if the operator asks. Today a specific
+month can be filtered with `between <first day> and <last day>`, and on a local CSV a
+`MONTH()` calculated field can be filtered categorically. No code changed.
+
+### 8.33 Workbook parameters (2026-12-01)
+
+A parameter is a named scalar the **workbook** owns — not a column and not an engine
+object. The first slice covers definitions, controls and calculated fields; filters,
+reference lines and parameter actions are deliberately not wired yet.
+
+- **Definitions.** `parameters.ts` holds number, text, true/false and list types with
+  a current value (and allowed values for a list). The workbook carries them in
+  `parameters`; the file reader validates name/type/value and warns on bad entries.
+  A name is the formula identity, so duplicates, empty names and brackets are refused.
+- **Controls.** The data pane gains a **Parameters** section after Measures. Each row
+  has an inline control; text/number commit on blur or Enter (committing per keystroke
+  would re-register a field per character), boolean/list commit immediately. A dialog
+  creates/edits/deletes the definition.
+- **Calculated fields.** `[Name]` is replaced with the current literal before the
+  server sees the formula (string values are quoted with doubled-quote escaping; the
+  substitution skips quoted strings). The server validates/stores the resolved
+  formula; the WORKBOOK draft keeps the parameterised source. Changing a value makes
+  the calculation-sync effect replace the affected fields (remove then add) and re-run
+  the view; the field editor pre-fills from the draft, not the resolved column.
+- **Safety.** Renaming or deleting a parameter that any calculation still references
+  is refused with a reason; the value can always change.
+- Tests: new `parameters` suite (28: literals, quoted-string safety, dependency
+  detection, validation), `workbookFile` 81 → 85 (round trip + bad entries), and
+  `verify-parameters` (32: create, use, change 2→3, 1.5× view change, reload
+  persistence, rename/delete refusal).
+
+Evidence: unit **974 / 29**, typecheck clean; browser **588 checks / 16 harnesses**;
+bundle `index-CENdiw_R.js`; screenshots `74-parameters-control.png` and
+`75-parameters-calculated.png`. Client-only — no contract or wire change. Deferred:
+parameters in filters, reference lines, titles and dashboard actions; date parameters;
+multi-value list selection.
+
 ---
 
 ## 9. Traps
@@ -1267,7 +1330,7 @@ a third measure for area; this is the dimension-on-an-axis form.
 
 ```powershell
 cd tableau-clone
-node scripts/test.mjs                                   # 942 unit checks
+node scripts/test.mjs                                   # 974 unit checks
 npm run test:server                                     # terminal 2: test fixture on :5177
 node e2e/verify-ui.mjs http://127.0.0.1:5177/ "C:/Program Files/Google/Chrome/Application/chrome.exe"
 node scripts/verify-engine.mjs http://127.0.0.1:8080     # 33 wire checks with credentials; 10 + skip without
@@ -1275,15 +1338,17 @@ node scripts/verify-engine.mjs http://127.0.0.1:8080     # 33 wire checks with c
 
 Suites: `engine` 77, `lod` 45, `protocol` 58, `httpTransport` 40, `remoteDataset` 60,
 `queryValidation` 17, `capabilityGating` 47, `tableCalcs` 51, `workbookBackup` 14,
-`split` 35, `axisSelection` 36, `aggregationMenu` 33, `workbookFile` 81,
+`split` 35, `axisSelection` 36, `aggregationMenu` 33, `workbookFile` 85,
 `calculationDrafts` 23, `referenceLines` 11, `bins` 30, `setsGroups` 27, `forecast` 30,
 `nullCells` 22, `markInference` 7, `axisNesting` 42, `join` 36, `joinSelection` 12,
-`joinAPI` 16, `engineAuth` 30, `dateDimension` 18, `joinAlias` 26, `sizedMarks` 18.
+`joinAPI` 16, `engineAuth` 30, `dateDimension` 18, `joinAlias` 26, `sizedMarks` 18,
+`parameters` 28.
 
 Browser harnesses: `verify-ui` 43, `verify-lod` 14, `verify-marks` 29, `verify-viz`
 62, `verify-sort` 15, `verify-treemap` 16, `verify-dashboard` 29, `verify-connect` 104,
 `verify-tablecalc` 14, `verify-split` 16, `verify-measuresplit` 26, `verify-retry` 13,
-`verify-workbook` 97, `verify-test-set` 28, `verify-auth` 50, `verify-join` 38
+`verify-workbook` 97, `verify-test-set` 28, `verify-auth` 50, `verify-parameters` 32,
+`verify-join` 38
 (conditional: needs an engine seeded with `Sales` + `RegionAttr`, and
 `PLATEAU_ENGINE_USER`/`PLATEAU_ENGINE_PASSWORD` when it requires auth; otherwise it
 prints SKIPPED and exits 0). Each prints `N passed, M failed` and exits non-zero on
@@ -1298,8 +1363,8 @@ is worth showing.
 
 ## 11. Provenance
 
-72 commits in total. The latest four are the 2026-11-30 takeover (`bda39ab`), its
-docs follow-up (`48d7454`), the heat-map colour-scale change and the sized-point
-marks; the history before them is described by earlier sessions' commit messages,
-which record what went wrong as well as what was built — including four test mistakes
-and one place where a fix was worse than the bug.
+73 commits in total. The latest five are the 2026-11-30 takeover (`bda39ab`), its
+docs follow-up (`48d7454`), the heat-map colour-scale change, the sized-point marks
+and workbook parameters; the history before them is described by earlier sessions'
+commit messages, which record what went wrong as well as what was built — including
+four test mistakes and one place where a fix was worse than the bug.

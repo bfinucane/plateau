@@ -9,6 +9,7 @@
 import { useMemo, useState } from 'react';
 import type { ColumnInfo } from '../api';
 import type { EngineCapabilities } from '../api';
+import type { WorkbookParameter } from '../parameters';
 
 interface CalculatedFieldDialogProps {
   columns: ColumnInfo[];
@@ -25,6 +26,11 @@ interface CalculatedFieldDialogProps {
    * first query.
    */
   capabilities?: EngineCapabilities | null;
+  /**
+   * Workbook parameters, insertable as `[Name]`. They are not columns; the
+   * server receives the resolved literal, while the draft keeps the reference.
+   */
+  parameters?: WorkbookParameter[];
   onSubmit: (name: string, formula: string, kind?: 'dimension' | 'measure') => Promise<void>;
   onClose: () => void;
 }
@@ -135,7 +141,11 @@ const FUNCTIONS: {
 ];
 
 /** Lightweight structural validation mirroring the server-side parser. */
-function validateFormula(formula: string, columns: ColumnInfo[]): string | null {
+function validateFormula(
+  formula: string,
+  columns: ColumnInfo[],
+  parameters: WorkbookParameter[],
+): string | null {
   const text = formula.trim();
   if (!text) return 'Enter a formula.';
 
@@ -166,8 +176,12 @@ function validateFormula(formula: string, columns: ColumnInfo[]): string | null 
     }
   }
 
-  // Every referenced field must exist.
-  const known = new Set(columns.map((c) => c.name.toLowerCase()));
+  // Every referenced field must exist. A parameter is not a column, but it is a
+  // valid [reference]: the formula keeps it and it is resolved before submission.
+  const known = new Set([
+    ...columns.map((c) => c.name.toLowerCase()),
+    ...parameters.map((parameter) => parameter.name.toLowerCase()),
+  ]);
   for (const match of text.matchAll(/\[([^\]]+)\]/g)) {
     if (!known.has(match[1].trim().toLowerCase())) {
       return `Unknown field [${match[1]}].`;
@@ -189,6 +203,7 @@ export function CalculatedFieldDialog({
   initialFormula = '',
   editing = false,
   capabilities,
+  parameters = [],
   onSubmit,
   onClose,
 }: CalculatedFieldDialogProps) {
@@ -224,8 +239,8 @@ export function CalculatedFieldDialog({
   const remoteEvaluator = Boolean(capabilities) && !(capabilities?.supportsLod ?? false);
 
   const validationError = useMemo(
-    () => validateFormula(formula, columns),
-    [formula, columns],
+    () => validateFormula(formula, columns, parameters),
+    [formula, columns, parameters],
   );
 
   const filteredFunctions = useMemo(() => {
@@ -389,6 +404,25 @@ export function CalculatedFieldDialog({
             />
 
             <div className="calc-sidebar-scroll">
+              {parameters.length > 0 && (
+                <>
+                  <h3>Parameters</h3>
+                  <div className="calc-chip-row">
+                    {parameters.map((parameter) => (
+                      <button
+                        key={parameter.id}
+                        type="button"
+                        className="calc-chip calc-chip-param"
+                        title={`Insert [${parameter.name}] - ${parameter.type} parameter`}
+                        onClick={() => insert(`[${parameter.name}]`)}
+                      >
+                        {parameter.name}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+
               <h3>Fields</h3>
               <div className="calc-chip-row">
                 {columns.map((column) => (
