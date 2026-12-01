@@ -1319,6 +1319,10 @@ export function App() {
                 onHeatPaletteChange={(palette) =>
                   dispatch({ type: 'sheet/palette', sheetId: activeSheet.id, palette })
                 }
+                sizeUnused={
+                  (activeSheet.shelves.size ?? []).length > 0 &&
+                  !['circle', 'square', 'scatter', 'treemap'].includes(effectiveMark(activeSheet))
+                }
               />
             )}
 

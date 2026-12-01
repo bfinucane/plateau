@@ -37,6 +37,7 @@ const SUITES = [
   ['date dimensions (typing, datePart pushdown, range filters)', '../src/server/__tests__/dateDimension.test.ts'],
   ['join API lifecycle (register, edit, query, clear)', '../src/server/__tests__/joinApi.test.ts'],
   ['engine authentication (login, bearer tokens, 401)', '../src/server/__tests__/engineAuth.test.ts'],
+  ['sized marks (circle/square area from a measure on Size)', '../src/web/__tests__/sizedMarks.test.ts'],
 ];
 
 const failures = [];

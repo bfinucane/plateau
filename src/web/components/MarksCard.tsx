@@ -2,7 +2,7 @@
  * The Marks card: mark type plus the visual encoding drop targets.
  */
 
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { getDragPayload, hasDragPayload, type DragPayload } from '../dnd';
 import {
   HEAT_PALETTES,
@@ -52,6 +52,8 @@ interface MarksCardProps {
   /** True when the effective mark is a heat map. */
   heatPaletteAvailable: boolean;
   onHeatPaletteChange: (palette: number) => void;
+  /** A measure sits on Size but the effective mark does not read it. */
+  sizeUnused?: boolean;
 }
 
 /** Formatting for the reference-line list; the chart formats its own labels. */
@@ -92,6 +94,7 @@ export function MarksCard({
   heatPalette,
   heatPaletteAvailable,
   onHeatPaletteChange,
+  sizeUnused,
 }: MarksCardProps) {
   const [lineValue, setLineValue] = useState('');
   const [lineLabel, setLineLabel] = useState('');
@@ -329,17 +332,23 @@ export function MarksCard({
 
       <div className="marks-body">
         {MARK_SHELVES.map((shelf) => (
-          <MarkShelf
-            key={shelf.id}
-            id={shelf.id}
-            label={shelf.label}
-            hint={shelf.hint}
-            encodings={shelves[shelf.id]}
-            columns={columns}
-            onDropPayload={onDropPayload}
-            onRemove={onRemove}
-            onUpdate={onUpdate}
-          />
+          <Fragment key={shelf.id}>
+            <MarkShelf
+              id={shelf.id}
+              label={shelf.label}
+              hint={shelf.hint}
+              encodings={shelves[shelf.id]}
+              columns={columns}
+              onDropPayload={onDropPayload}
+              onRemove={onRemove}
+              onUpdate={onUpdate}
+            />
+            {shelf.id === 'size' && sizeUnused && (
+              <p className="marks-size-hint">
+                Size is used by Circle, Square, Scatter and Treemap marks.
+              </p>
+            )}
+          </Fragment>
         ))}
       </div>
     </div>

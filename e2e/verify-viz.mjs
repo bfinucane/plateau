@@ -135,6 +135,8 @@ const readOption = () => evaluate(`(() => {
   return {
     seriesTypes: (o.series ?? []).map(s => (Array.isArray(s.type) ? s.type[0] : s.type)),
     seriesNames: (o.series ?? []).map(s => (Array.isArray(s.name) ? s.name[0] : s.name)),
+    seriesSymbols: (o.series ?? []).map(s => s.symbol ?? null),
+    seriesSizes: (o.series ?? []).map(s => (s.data ?? []).map(d => (d && typeof d === 'object' ? d.symbolSize ?? null : null))),
     seriesCount: (o.series ?? []).length,
     xCategories: (o.xAxis ?? [])[0]?.data ?? null,
     yCategories: (o.yAxis ?? [])[0]?.data ?? null,
@@ -318,6 +320,58 @@ try {
     `x=${JSON.stringify(swapped.xCategories)} y=${JSON.stringify(swapped.yCategories)}`);
 
   await screenshot('21-heatmap-swapped.png');
+
+  // =====================================================================
+  //  SIZED POINTS: one dimension, one measure on the axis, one on Size
+  // =====================================================================
+  console.log('\nCircle: Region x SUM(Sales), point area = SUM(Profit)');
+  await clearSheet();
+  await sleep(700);
+  check('placed Region', await place('Region'));
+  check('placed Sales', await place('Sales'));
+  check('placed Profit on Size', (await dragTo('Profit', 'Size')) === 'ok');
+  await sleep(800);
+  await setMark('circle');
+  await sleep(2600);
+
+  const sized = await readOption();
+  console.log('  sized points:', JSON.stringify({
+    types: sized.seriesTypes,
+    symbols: sized.seriesSymbols,
+    sizes: sized.seriesSizes,
+  }));
+  check('Circle renders points, not bars', sized.seriesTypes[0] === 'scatter',
+    JSON.stringify(sized.seriesTypes));
+  check('the points are circles', sized.seriesSymbols[0] === 'circle',
+    JSON.stringify(sized.seriesSymbols));
+  check('the dimension is the category axis',
+    Array.isArray(sized.xCategories) && sized.xCategories.includes('West'),
+    JSON.stringify(sized.xCategories));
+  const sizes = (sized.seriesSizes[0] ?? []).filter((size) => typeof size === 'number');
+  check('the Size measure varies the point area',
+    sizes.length >= 2 && new Set(sizes).size > 1 && Math.max(...sizes) > Math.min(...sizes),
+    JSON.stringify(sizes));
+
+  const sizedTooltip = await probeTooltip();
+  console.log('  sized tooltip:', JSON.stringify(sizedTooltip.html));
+  check('the tooltip names the size measure and its value',
+    /Profit/.test(sizedTooltip.html) && /[0-9]/.test(sizedTooltip.html),
+    String(sizedTooltip.html));
+  await screenshot('24-sized-points.png');
+
+  // Bars do not read Size; the Marks card says so instead of silently ignoring
+  // the second measure.
+  await setMark('column');
+  await sleep(1800);
+  const barWithSize = await readOption();
+  check('a column mark ignores Size as a bar encoding', barWithSize.seriesTypes[0] === 'bar',
+    JSON.stringify(barWithSize.seriesTypes));
+  const sizeHint = await evaluate(
+    `document.querySelector('.marks-size-hint')?.textContent ?? ''`,
+  );
+  console.log('  size hint:', JSON.stringify(sizeHint));
+  check('the Marks card explains where Size applies',
+    /Circle, Square, Scatter/.test(sizeHint), sizeHint);
 
   // =====================================================================
   //  SCATTER

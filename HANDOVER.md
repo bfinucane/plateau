@@ -13,14 +13,14 @@ below was measured, not remembered.
 
 | | |
 |---|---|
-| Commits | 71 total; takeover `bda39ab`, heat-map palettes on top; tree clean |
+| Commits | 72 total; takeover `bda39ab`, heat-map palettes and sized points on top; tree clean |
 | Source | 77 files in `src/`, ~31,000 lines |
-| Unit tests | **924 checks**, 27 suites, all passing |
-| Browser tests | **546 checks**, 15 harnesses, all passing; `verify-join` is conditional (38 checks) |
+| Unit tests | **942 checks**, 28 suites, all passing |
+| Browser tests | **556 checks**, 15 harnesses, all passing; `verify-join` is conditional (38 checks) |
 | Engine wire | `scripts/verify-engine.mjs`: **33 checks** with credentials; 10 public + 1 skip without |
 | Contract | **suite contract v1**, pinned 2026-10-28, **Tier T2**, T4 not adopted |
-| Screenshots | 65, in `docs/screenshots/` |
-| Bundle | `index-Dediozfg.js` (app) + `echarts`/`react` vendor chunks |
+| Screenshots | 66, in `docs/screenshots/` |
+| Bundle | `index-Brb0wqm-.js` (app) + `echarts`/`react` vendor chunks |
 | Workbooks | `workbooks/test-set.json` — 14 sheets + dashboard, used by a harness |
 | Remote | `origin` → https://github.com/bfinucane/plateau.git |
 | Engine | separate tree `Patricia/olap_engine`, HEAD `ef6302c` when last verified |
@@ -1161,6 +1161,32 @@ Evidence: unit **924 / 27**, typecheck clean; browser **546 checks / 15 harnesse
 bundle `index-Dediozfg.js`; screenshot `72-heatmap-red-yellow-green.png`. Client-only —
 no contract or wire change.
 
+### 8.31 Sized points: Circle/Square area from a second measure (2026-12-01)
+
+The two-measures/one-dimension chart: a dimension on the category axis, one measure
+on the value axis, and a **second measure on Size for the mark's area**. Circle and
+Square used to be bars with a border radius, so the Size shelf — offered on every
+mark — was a silent no-op; only scatter read it.
+
+- **`buildPointLike`** now builds Circle/Square as ECharts scatter series on a
+  category axis. `symbolSize = 8 + 40·sqrt(|size| / max)`, so the mark's AREA (not
+  diameter) follows the measure; a missing size keeps a 12 px default. Colour still
+  splits series, two value measures cluster with a small offset, reference lines
+  attach to the first series, and the axis tooltip names the size measure and value.
+- **`buildBarLike`** no longer takes the dead `symbol` parameter; column/bar rendering
+  is unchanged.
+- **The Size shelf no longer lies.** Circle/Square hints mention Size, and when a
+  measure sits on Size for a mark that does not read it (bar, line, area, …), the
+  Marks card says "Size is used by Circle, Square, Scatter and Treemap marks."
+- Tests: new `sizedMarks` suite (18 checks: point series, area scaling, default size,
+  colour split, clustered measures, reference lines, tooltip); `verify-viz` +10
+  (series type/symbol, category axis, area variance, tooltip, bar ignores Size, hint).
+
+Evidence: unit **942 / 28**, typecheck clean; browser **556 checks / 15 harnesses**;
+bundle `index-Brb0wqm-.js`; screenshot `73-sized-points.png`. Client-only — no
+contract or wire change. With exactly two measures, the *scatter* x/y form still needs
+a third measure for area; this is the dimension-on-an-axis form.
+
 ---
 
 ## 9. Traps
@@ -1241,7 +1267,7 @@ no contract or wire change.
 
 ```powershell
 cd tableau-clone
-node scripts/test.mjs                                   # 924 unit checks
+node scripts/test.mjs                                   # 942 unit checks
 npm run test:server                                     # terminal 2: test fixture on :5177
 node e2e/verify-ui.mjs http://127.0.0.1:5177/ "C:/Program Files/Google/Chrome/Application/chrome.exe"
 node scripts/verify-engine.mjs http://127.0.0.1:8080     # 33 wire checks with credentials; 10 + skip without
@@ -1252,10 +1278,10 @@ Suites: `engine` 77, `lod` 45, `protocol` 58, `httpTransport` 40, `remoteDataset
 `split` 35, `axisSelection` 36, `aggregationMenu` 33, `workbookFile` 81,
 `calculationDrafts` 23, `referenceLines` 11, `bins` 30, `setsGroups` 27, `forecast` 30,
 `nullCells` 22, `markInference` 7, `axisNesting` 42, `join` 36, `joinSelection` 12,
-`joinAPI` 16, `engineAuth` 30, `dateDimension` 18, `joinAlias` 26.
+`joinAPI` 16, `engineAuth` 30, `dateDimension` 18, `joinAlias` 26, `sizedMarks` 18.
 
 Browser harnesses: `verify-ui` 43, `verify-lod` 14, `verify-marks` 29, `verify-viz`
-52, `verify-sort` 15, `verify-treemap` 16, `verify-dashboard` 29, `verify-connect` 104,
+62, `verify-sort` 15, `verify-treemap` 16, `verify-dashboard` 29, `verify-connect` 104,
 `verify-tablecalc` 14, `verify-split` 16, `verify-measuresplit` 26, `verify-retry` 13,
 `verify-workbook` 97, `verify-test-set` 28, `verify-auth` 50, `verify-join` 38
 (conditional: needs an engine seeded with `Sales` + `RegionAttr`, and
@@ -1272,8 +1298,8 @@ is worth showing.
 
 ## 11. Provenance
 
-71 commits in total. The latest three are the 2026-11-30 takeover (`bda39ab`), its
-docs follow-up (`48d7454`) and the heat-map colour-scale change; the history before
-them is described by earlier sessions' commit messages, which record what went wrong
-as well as what was built — including four test mistakes and one place where a fix was
-worse than the bug.
+72 commits in total. The latest four are the 2026-11-30 takeover (`bda39ab`), its
+docs follow-up (`48d7454`), the heat-map colour-scale change and the sized-point
+marks; the history before them is described by earlier sessions' commit messages,
+which record what went wrong as well as what was built — including four test mistakes
+and one place where a fix was worse than the bug.

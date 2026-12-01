@@ -121,6 +121,19 @@ rather than from column order:
 
 ![Heat map with swapped axes](docs/screenshots/21-heatmap-swapped.png)
 
+### Sized points
+
+**Circle** and **Square** draw one point per category. Put a second measure on
+**Size** and the point's *area* follows it — the two-measures, one-dimension view:
+the dimension supplies the category axis, the first measure the value, and the
+second the mark size. A missing size leaves the point at its default size, and the
+tooltip names the size measure and its value.
+
+![Circle marks sized by a second measure](docs/screenshots/73-sized-points.png)
+
+Size is read by Circle, Square, Scatter and Treemap marks. On a bar, line, area or
+other mark the Marks card says so instead of silently ignoring the field.
+
 The remaining marks:
 
 ![Monthly trend](docs/screenshots/03-line-monthly.png)
@@ -346,7 +359,7 @@ npm run serve    # http://127.0.0.1:5177
 ### Verifying it works
 
 ```bash
-npm test         # 924 unit checks, 27 suites
+npm test         # 942 unit checks, 28 suites
 npm run typecheck
 ```
 
@@ -388,7 +401,7 @@ The other harnesses, each of which prints `N passed, M failed`:
 ```bash
 node e2e/verify-lod.mjs        # 14 checks: LOD fields through the real UI, incl. filter ordering
 node e2e/verify-marks.mjs      # 29 checks: Color / Size / Label channels, bar stacking, reference lines
-node e2e/verify-viz.mjs        # 52 checks: scatter axes, trend-line fit, heat map orientation, forecast projection, small-multiples label layout
+node e2e/verify-viz.mjs        # 62 checks: scatter axes, trend-line fit, heat map orientation and colour scale, sized points, forecast projection, small-multiples label layout
 node e2e/verify-sort.mjs       # 15 checks: Sort control reaches the engine; axis orientation
 node e2e/verify-treemap.mjs    # 16 checks: treemap hierarchy, tooltip paths, Detail guard
 node e2e/verify-dashboard.mjs  # 29 checks: panels, independent queries, resize, swap, persistence
@@ -415,7 +428,7 @@ writes nothing. If the engine requires authentication it checks the 401 first, t
 skips the protected checks unless `PLATEAU_ENGINE_USER` and `PLATEAU_ENGINE_PASSWORD`
 are set — a skip is reported, never counted as a pass.
 
-Total: **1503 checks** — 924 unit, 546 browser (15 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
+Total: **1531 checks** — 942 unit, 556 browser (15 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
 
 | Unit suite | Checks | Covers |
 | --- | --- | --- |
@@ -446,6 +459,7 @@ Total: **1503 checks** — 924 unit, 546 browser (15 harnesses; `verify-join` is
 | join API | 16 | register, edit and clear joins without re-registering; query carries `joins[]` |
 | date dimension | 18 | date typing, granularity, gated `datePart`, range filters, measure-cube roll-up |
 | join aliases | 26 | symmetric qualified names, used-attribute projection, capability gating |
+| sized marks | 18 | Circle/Square point area from a measure on Size, colour split, clustered measures, reference lines |
 
 Both browser and transport suites run against the real thing — a loopback HTTP
 server and a real server process — rather than mocked fetches, so the parts that
@@ -756,7 +770,7 @@ them as zeros — a trend line fitted through `(0, 0)` looks reasonable and is w
   trend projection, not a statistical model — the engine is not asked to forecast.
 - A 14-sheet starter test set that renders every mark family, checked sheet-by-sheet
   in the browser
-- 1503 checks green (924 unit, 546 browser; `verify-join` is conditional)
+- 1531 checks green (942 unit, 556 browser; `verify-join` is conditional)
 
 ### Connecting to an engine
 

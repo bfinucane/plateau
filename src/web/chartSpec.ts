@@ -795,9 +795,9 @@ export function buildChart(
     case 'text':
       return buildTable(result);
     case 'column':
-      return buildBarLike(result, plan, 'column', undefined, sheet, columns);
+      return buildBarLike(result, plan, 'column', sheet, columns);
     case 'bar':
-      return buildBarLike(result, plan, 'bar', undefined, sheet, columns);
+      return buildBarLike(result, plan, 'bar', sheet, columns);
     case 'line':
     case 'area':
       return buildLineLike(result, plan, mark === 'area', sheet, columns);
@@ -807,7 +807,7 @@ export function buildChart(
       return buildScatter(result, plan, sheet, columns);
     case 'circle':
     case 'square':
-      return buildBarLike(result, plan, 'column', mark, sheet, columns);
+      return buildPointLike(result, plan, mark, sheet, columns);
     case 'heatmap':
       return buildHeatmap(result, plan, sheet, columns);
     case 'treemap':
@@ -821,12 +821,11 @@ export function buildChart(
   }
 }
 
-/** Column/row/circle/square charts share the category-vs-measure layout. */
+/** Column and row charts share the category-vs-measure layout. */
 function buildBarLike(
   result: QueryResponse,
   plan: ColumnPlan,
   orientation: 'column' | 'bar',
-  symbol?: 'circle' | 'square',
   sheet?: Sheet,
   columns?: EncodingColumns,
 ): ChartBuildResult {
@@ -913,7 +912,7 @@ function buildBarLike(
   // A measure on the category shelf has no bar to attach to and is not plotted.
   const secondMeasureIndex = valueShelfMeasureIndices[1];
 
-  const barStyle = symbol === 'square' ? { borderRadius: 0 } : { borderRadius: [3, 3, 0, 0] };
+  const barStyle = { borderRadius: [3, 3, 0, 0] as [number, number, number, number] };
 
   const series: Record<string, unknown>[] = [];
   let legendVisible = secondMeasureIndex !== undefined;
@@ -1098,6 +1097,283 @@ function buildBarLike(
 }
 
 /**
+ * Circle and Square: one point per category, with the measure's value on the
+ * value axis and a second measure on Size deciding the mark's AREA.
+ *
+ * These marks used to be bars with a border radius, so the Size shelf — which the
+ * Marks card offers on every mark — was a silent no-op. A point plot is what the
+ * mark names promise ("magnitude comparison that avoids zero baselines"), and it
+ * is the chart a second measure on Size is for. Scatter keeps the two-measure
+ * x/y case.
+ */
+function buildPointLike(
+  result: QueryResponse,
+  plan: ColumnPlan,
+  symbol: 'circle' | 'square',
+  sheet: Sheet,
+  columns: EncodingColumns,
+): ChartBuildResult {
+  const columnShelf = sheet.shelves.columns;
+  const rowShelf = sheet.shelves.rows;
+
+  const axisEncoding = pickCategoryEncoding(columnShelf, rowShelf, false, sheet.paneBy);
+  const isDimension = axisEncoding?.kind === 'dimension';
+  const dimensionIndex = isDimension ? columns.indexOf(axisEncoding!) : -1;
+
+  // A dimension on Rows with the measure on Columns is the horizontal dot plot;
+  // the usual dimension on Columns + measure on Rows is vertical.
+  const horizontal =
+    isDimension &&
+    rowShelf.some((encoding) => encoding.id === axisEncoding!.id) &&
+    !columnShelf.some((encoding) => encoding.id === axisEncoding!.id);
+  const valueShelf = horizontal ? columnShelf : rowShelf;
+  const shelfValueIndices = valueShelf
+    .filter((encoding) => encoding.kind === 'measure')
+    .map((encoding) => columns.indexOf(encoding))
+    .filter((index) => index >= 0);
+  const fallbackValue = plan.measureIndices.find((index) => index !== dimensionIndex);
+  const valueMeasureIndices =
+    shelfValueIndices.length > 0
+      ? shelfValueIndices
+      : fallbackValue !== undefined
+        ? [fallbackValue]
+        : [];
+  if (valueMeasureIndices.length === 0) {
+    return {
+      option: baseOption(),
+      notice: 'A Circle or Square mark needs a measure on Rows (or Columns).',
+    };
+  }
+
+  const colorEncoding = columns.shelf('color')[0];
+  const colorIndex =
+    colorEncoding && colorEncoding.kind === 'dimension' ? columns.indexOf(colorEncoding) : -1;
+  const sizeEncoding = columns.shelf('size')[0];
+  const sizeIndex = sizeEncoding ? columns.indexOf(sizeEncoding) : -1;
+  const sizeLabel = sizeIndex >= 0 ? columns.labelOf(sizeIndex) : '';
+
+  const isDate =
+    dimensionIndex >= 0 &&
+    (result.columnMeta[dimensionIndex]?.dataType === 'date' ||
+      result.columnMeta[dimensionIndex]?.logicalType === 'date' ||
+      result.columnMeta[dimensionIndex]?.logicalType === 'datetime');
+  const categories =
+    dimensionIndex >= 0
+      ? result.rows.map((row) => formatCategory(row[dimensionIndex], isDate))
+      : ['Total'];
+
+  // Extra placed dimensions nest into the category label, exactly as they do on a
+  // bar; a dimension on Colour is already the series and is not repeated.
+  const placedDimensions = [...columnShelf, ...rowShelf].filter(
+    (encoding) =>
+      encoding.kind === 'dimension' &&
+      encoding.id !== axisEncoding?.id &&
+      !(colorEncoding?.kind === 'dimension' && encoding.id === colorEncoding.id),
+  );
+  const nestedIndices = placedDimensions
+    .map((encoding) => columns.indexOf(encoding))
+    .filter((index) => index >= 0);
+  const compact = compactPane(sheet);
+  const axis = nestedCategoryAxis(
+    [
+      categories,
+      ...nestedIndices.map((index) =>
+        result.rows.map((row) => formatCategory(row[index], isTemporalColumn(result, index))),
+      ),
+    ],
+    {
+      rotateAt: horizontal ? 1_000 : compact ? 3 : 8,
+      rotateDegrees: compact ? 30 : 32,
+      truncateAt: compact ? (horizontal ? 18 : 14) : undefined,
+      fontSize: compact ? 10 : 11,
+      showAll: compact,
+    },
+  );
+  const labels = axis.labels;
+
+  // --- size scaling --------------------------------------------------------
+  const sizeValues =
+    sizeIndex >= 0
+      ? result.rows
+          .map((row) => toNumber(row[sizeIndex]))
+          .filter((value): value is number => value !== null)
+          .map((value) => Math.abs(value))
+      : [];
+  const maxSize = sizeValues.length ? Math.max(...sizeValues) : 1;
+  const symbolFor = (row: CellValue[]): number => {
+    if (sizeIndex < 0) return 12;
+    const value = toNumber(row[sizeIndex]);
+    // A missing size does not hide the point: the point exists, its size is just
+    // unknown, so it takes the default. Area (not diameter) follows the value.
+    if (value === null) return 12;
+    return 8 + 40 * Math.sqrt(maxSize > 0 ? Math.abs(value) / maxSize : 0);
+  };
+
+  interface PointData {
+    value: [number, number];
+    symbolSize: number;
+    name: string;
+    sizeValue: number | null;
+    sizeName: string;
+  }
+  const pointFor = (row: CellValue[], measureIndex: number, index: number): PointData | null => {
+    const value = toNumber(row[measureIndex]);
+    if (value === null) return null;
+    return {
+      // Explicit category index: duplicate (nested) labels stay distinct.
+      value: horizontal ? [value, index] : [index, value],
+      symbolSize: symbolFor(row),
+      name: labels[index] ?? '',
+      sizeValue: sizeIndex >= 0 ? toNumber(row[sizeIndex]) : null,
+      sizeName: sizeLabel,
+    };
+  };
+
+  const symbolName = symbol === 'square' ? 'rect' : 'circle';
+  const seriesStyle = {
+    symbol: symbolName,
+    type: 'scatter',
+    symbolSize: (data: unknown) => (data as { symbolSize?: number }).symbolSize ?? 12,
+    itemStyle: { opacity: 0.82, borderColor: 'rgba(255,255,255,0.8)', borderWidth: 1 },
+    emphasis: { itemStyle: { opacity: 1 } },
+  };
+
+  const series: Record<string, unknown>[] = [];
+  if (colorIndex >= 0) {
+    const colorIsDate =
+      result.columnMeta[colorIndex]?.dataType === 'date' ||
+      result.columnMeta[colorIndex]?.logicalType === 'date' ||
+      result.columnMeta[colorIndex]?.logicalType === 'datetime';
+    const order: string[] = [];
+    const byColor = new Map<string, Set<CellValue[]>>();
+    for (const row of result.rows) {
+      const key = formatCategory(row[colorIndex], colorIsDate) || '(none)';
+      if (!byColor.has(key)) {
+        byColor.set(key, new Set());
+        order.push(key);
+      }
+      byColor.get(key)!.add(row);
+    }
+    for (const key of order) {
+      const groupRows = byColor.get(key)!;
+      series.push({
+        ...seriesStyle,
+        name: key,
+        data: result.rows.map((row, index) =>
+          groupRows.has(row) ? pointFor(row, valueMeasureIndices[0], index) : null,
+        ),
+      });
+    }
+  } else {
+    const plotted = valueMeasureIndices.slice(0, 2);
+    plotted.forEach((measureIndex, measurePosition) => {
+      // Two measures on the value shelf are a clustered comparison; offset the
+      // dots within the category so both are visible.
+      const offset =
+        plotted.length > 1 ? (measurePosition - (plotted.length - 1) / 2) * 14 : 0;
+      series.push({
+        ...seriesStyle,
+        name: result.columnMeta[measureIndex]?.name ?? `Measure ${measurePosition + 1}`,
+        data: result.rows.map((row, index) => pointFor(row, measureIndex, index)),
+        ...(offset !== 0 ? { symbolOffset: horizontal ? [0, offset] : [offset, 0] } : {}),
+      });
+    });
+  }
+
+  const categoryAxis = {
+    type: 'category',
+    data: labels,
+    axisLabel: { ...AXIS_LABEL_STYLE, hideOverlap: true, ...axis.axisLabel },
+    axisLine: AXIS_LINE_STYLE,
+    axisTick: { show: false },
+  };
+  const valueAxis = {
+    type: 'value',
+    splitLine: GRID_SPLIT_STYLE,
+    splitNumber: compact ? 3 : undefined,
+    axisLabel: {
+      ...AXIS_LABEL_STYLE,
+      ...(compact ? { fontSize: 10, hideOverlap: true } : {}),
+      formatter: (v: number) => formatNumber(v),
+    },
+    axisLine: { show: false },
+  };
+
+  const descends = sortDirection(sheet) === 'desc';
+  const categoryAxisOrientation = horizontal && descends ? { inverse: true } : {};
+
+  const referenceLines = referenceLineMark(sheet, horizontal ? 'x' : 'y');
+  if (referenceLines && series.length > 0) {
+    (series[0] as Record<string, unknown>).markLine = referenceLines;
+  }
+
+  /** Axis-trigger readout: category, each series' value, and the size measure. */
+  const pointTooltip = (params: unknown): string => {
+    const list = Array.isArray(params) ? params : [params];
+    const first = list[0] as { name?: string };
+    const lines = list
+      .map((raw) => {
+        const item = raw as {
+          seriesName?: string;
+          marker?: string;
+          data?: PointData | null;
+        };
+        const point = item.data;
+        if (!point) return '';
+        const shown = horizontal ? point.value[0] : point.value[1];
+        const sizeLine = point.sizeName
+          ? `<br/><span style="opacity:0.8">${point.sizeName}: ${
+              point.sizeValue === null ? '—' : formatFull(point.sizeValue)
+            }</span>`
+          : '';
+        return `${item.marker ?? ''}${item.seriesName ?? ''}: <b>${formatFull(shown)}</b>${sizeLine}`;
+      })
+      .filter(Boolean);
+    return [
+      `<div style="font-weight:600;margin-bottom:3px">${first?.name ?? ''}</div>`,
+      ...lines,
+    ].join('<br/>');
+  };
+
+  return {
+    option: {
+      ...baseOption(),
+      ...(compact
+        ? {
+            grid: {
+              left: horizontal ? 64 : 44,
+              right: 14,
+              top: 12,
+              bottom: horizontal ? 42 : 58,
+              containLabel: true,
+            },
+          }
+        : {}),
+      tooltip: {
+        ...(baseOption().tooltip as object),
+        trigger: 'axis',
+        axisPointer: { type: 'line' },
+        formatter: pointTooltip,
+      },
+      xAxis: horizontal ? valueAxis : categoryAxis,
+      yAxis: horizontal ? { ...categoryAxis, ...categoryAxisOrientation } : valueAxis,
+      series,
+      legend:
+        colorIndex >= 0 || valueMeasureIndices.length > 1
+          ? {
+              bottom: 6,
+              type: 'scroll',
+              itemWidth: 12,
+              itemHeight: 12,
+              itemGap: 14,
+              textStyle: { fontSize: 11, color: '#5b6472' },
+            }
+          : { show: false },
+    },
+  };
+}
+
+/**
  * ECharts interpolation flags for the sheet's line style.
  *
  * `straight` (the default, and what an absent key means) draws point-to-point
@@ -1125,7 +1401,7 @@ function buildLineLike(
   const measureName = plan.measureNames[0] ?? 'Value';
 
   if (dimensionIndex === undefined) {
-    return buildBarLike(result, plan, 'column', undefined, sheet, columns);
+    return buildBarLike(result, plan, 'column', sheet, columns);
   }
 
   const isDate = plan.isTemporal[plan.dimensionIndices.indexOf(dimensionIndex)];

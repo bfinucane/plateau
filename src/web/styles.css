@@ -819,6 +819,15 @@ textarea {
   margin-bottom: 4px;
 }
 
+/* A measure on Size does nothing for most marks; say so instead of silently
+   ignoring the field. */
+.marks-size-hint {
+  margin: -1px 6px 6px 62px;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--text-muted, #7a8390);
+}
+
 .mark-shelf-label {
   width: 48px;
   flex-shrink: 0;
