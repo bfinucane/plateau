@@ -154,6 +154,17 @@ still uses is refused with a reason; change the field first. Parameters are used
 calculated fields today — filters, reference lines and parameter actions are not
 wired to them yet.
 
+A parameter can also choose **which measure is aggregated**:
+
+```
+CASE [Pick] WHEN 1 THEN SUM([Profit]) WHEN 2 THEN SUM([Sales]) END
+```
+
+On a remote data source every branch must be an aggregate — the engine exposes no
+rows, so a row-level `CASE ... THEN [Profit]` is refused with an explanation. An
+`IF` with an `ELSE` works the same way and is the shortest form:
+`IF [Pick] = 1 THEN SUM([Profit]) ELSE SUM([Sales]) END`.
+
 The remaining marks:
 
 ![Monthly trend](docs/screenshots/03-line-monthly.png)
@@ -379,7 +390,7 @@ npm run serve    # http://127.0.0.1:5177
 ### Verifying it works
 
 ```bash
-npm test         # 974 unit checks, 29 suites
+npm test         # 978 unit checks, 29 suites
 npm run typecheck
 ```
 
@@ -434,7 +445,7 @@ node e2e/verify-workbook.mjs   # 97 checks: save, start-up restore, menu, JSON f
 node e2e/verify-test-set.mjs   # 28 checks: opens workbooks/test-set.json, renders every sheet, checks the tab strip
 node e2e/verify-join.mjs       # 38 checks: joins against a SEEDED engine (Sales + RegionAttr); skips without one, and without credentials on an auth engine
 node e2e/verify-auth.mjs       # 50 checks: authRequired gate, login, bearer on every call, expiry re-sign-in, sign-out, no token in the browser
-node e2e/verify-parameters.mjs # 32 checks: create a parameter, use it in a calculated field, change the value, persist across reload
+node e2e/verify-parameters.mjs # 41 checks: parameter control, calculated-field use, value change, reload, measure selector, rename/delete refusal
 node e2e/capture-marks.mjs     # regenerates heat map / waterfall / scatter screenshots
 # Real-engine smoke test: read-only wire checks against a running engine
 node scripts/verify-engine.mjs http://127.0.0.1:8080
@@ -449,7 +460,7 @@ writes nothing. If the engine requires authentication it checks the 401 first, t
 skips the protected checks unless `PLATEAU_ENGINE_USER` and `PLATEAU_ENGINE_PASSWORD`
 are set — a skip is reported, never counted as a pass.
 
-Total: **1595 checks** — 974 unit, 588 browser (16 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
+Total: **1608 checks** — 978 unit, 597 browser (16 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
 
 | Unit suite | Checks | Covers |
 | --- | --- | --- |
@@ -457,7 +468,7 @@ Total: **1595 checks** — 974 unit, 588 browser (16 harnesses; `verify-join` is
 | LOD | 45 | `FIXED`/`INCLUDE`/`EXCLUDE` parsing and filter ordering |
 | protocol | 58 | **local/remote parity**, wire shapes, LOD fallback, capability negotiation, ORDER BY output naming |
 | http transport | 40 | request encoding, error mapping (all contract v1 codes), timeouts, doc/code consistency |
-| remote dataset | 60 | registration, failure modes, queries, pushed-down calculated fields, client-side date bucketing (including measure-cube roll-up), measure-dimension expansion, dimension-only duplicate collapse, multi-join requests |
+| remote dataset | 64 | registration, failure modes, queries, pushed-down calculated fields, client-side date bucketing (including measure-cube roll-up), measure-dimension expansion, dimension-only duplicate collapse, multi-join requests |
 | query validation | 17 | unknown field names are refused, local and remote |
 | capability gating | 47 | filter operators, per-scope reports (measure scope closed under contract v1), row caps, formula vocabulary |
 | table calculations | 51 | partitions, addressing, null handling |
@@ -792,7 +803,7 @@ them as zeros — a trend line fitted through `(0, 0)` looks reasonable and is w
   trend projection, not a statistical model — the engine is not asked to forecast.
 - A 14-sheet starter test set that renders every mark family, checked sheet-by-sheet
   in the browser
-- 1595 checks green (974 unit, 588 browser; `verify-join` is conditional)
+- 1608 checks green (978 unit, 597 browser; `verify-join` is conditional)
 
 ### Connecting to an engine
 

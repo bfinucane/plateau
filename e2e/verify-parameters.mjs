@@ -160,6 +160,50 @@ const place = async (field) => {
   return ok;
 };
 
+const clearSheet = () =>
+  evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find(x => x.textContent.trim() === 'Clear sheet');
+    if (button) button.click();
+    return true;
+  })()`);
+
+/** Creates a number parameter through the dialog. */
+const createNumberParameter = async (name, value) => {
+  const opened = await clickButton('+ New parameter');
+  await sleep(600);
+  if (opened !== 'ok') return opened;
+  await setInputBySelector('[aria-label="New parameter"] .calc-main input[type=text]', name);
+  await setInputBySelector('[aria-label="New parameter"] input[type=number]', value);
+  await sleep(300);
+  return clickButton('Create parameter');
+};
+
+/** Commits a parameter value by name (focus, input, then blur). */
+const setParameterValueByName = async (name, value) => {
+  const result = await evaluate(`(() => {
+    const row = [...document.querySelectorAll('.parameter-row')]
+      .find(r => r.querySelector('.field-name')?.textContent.trim() === ${JSON.stringify(name)});
+    const input = row?.querySelector('.parameter-control input');
+    if (!input) return 'missing';
+    input.focus();
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return 'ok';
+  })()`);
+  if (result !== 'ok') return result;
+  await sleep(400);
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('.parameter-row')]
+      .find(r => r.querySelector('.field-name')?.textContent.trim() === ${JSON.stringify(name)});
+    row?.querySelector('.parameter-control input')?.blur();
+    return true;
+  })()`);
+  await sleep(3500);
+  return 'ok';
+};
+
 try {
   let target = null;
   for (let attempt = 0; attempt < 40 && !target; attempt++) {
@@ -326,6 +370,49 @@ try {
   }
   check('the restored field is registered with the current value',
     reloadedFormula === 'SUM([Profit]) * 3', reloadedFormula);
+
+  // ------------------------------------------ parameter as measure selector ---
+  section('A parameter can select which measure is aggregated');
+
+  check('a second parameter is created', (await createNumberParameter('Pick', '1')) === 'ok');
+  await sleep(1200);
+  check('the selector field dialog opens', (await clickButton('New calculated field')) === 'ok');
+  await sleep(700);
+  await setInputBySelector('.calc-body .calc-main input[type=text]', 'Measure Switch');
+  await setInputBySelector(
+    '#calc-formula',
+    'CASE [Pick] WHEN 1 THEN SUM([Profit]) WHEN 2 THEN SUM([Sales]) END',
+  );
+  await sleep(400);
+  check('the selector field is created', (await clickButton('Create field')) === 'ok');
+  await sleep(2500);
+
+  const selectorFormula = (await serverFormulas())['Measure Switch'];
+  console.log('  selector formula:', selectorFormula);
+  check('the selector resolves to the first branch',
+    selectorFormula === 'CASE 1 WHEN 1 THEN SUM([Profit]) WHEN 2 THEN SUM([Sales]) END',
+    String(selectorFormula));
+
+  await clearSheet();
+  await sleep(700);
+  check('Category is placed again', await place('Category'));
+  check('the selector is placed', await place('Measure Switch'));
+  await sleep(3200);
+  const profitSum = await seriesSum();
+  console.log('  profit branch sum:', profitSum);
+
+  check('the Pick value is changed to 2', (await setParameterValueByName('Pick', '2')) === 'ok');
+  const salesSum = await seriesSum();
+  console.log('  sales branch sum:', salesSum);
+  check('switching the parameter switches the aggregated measure',
+    typeof profitSum === 'number' && typeof salesSum === 'number' &&
+      Math.abs(salesSum - profitSum) > 1,
+    `${profitSum} -> ${salesSum}`);
+
+  const switchedFormula = (await serverFormulas())['Measure Switch'];
+  check('the selector was re-registered with the second branch',
+    switchedFormula === 'CASE 2 WHEN 1 THEN SUM([Profit]) WHEN 2 THEN SUM([Sales]) END',
+    String(switchedFormula));
 
   // ------------------------------------------------- rename and delete ---
   section('A parameter in use cannot be renamed or deleted silently');

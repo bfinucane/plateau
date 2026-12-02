@@ -1411,7 +1411,10 @@ function requestContainsLod(request: QueryRequest): boolean {
       case 'if':
         return (
           node.branches.some((b) => walk(b.condition) || walk(b.result)) ||
-          walk(node.otherwise as AstNode)
+          // `otherwise` is null when an IF/CASE has no ELSE. Walking it blindly
+          // crashed every query using such a formula with
+          // "Cannot read properties of null (reading 'type')".
+          (node.otherwise ? walk(node.otherwise) : false)
         );
       default:
         return false;

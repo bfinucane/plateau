@@ -836,6 +836,91 @@ async function main(): Promise<void> {
     server.close();
   }
 
+  /*
+   * An IF/CASE without ELSE has `otherwise: null`. The LOD-detection walk used to
+   * dereference it unconditionally, so registering such a formula succeeded and the
+   * first query then failed with "Cannot read properties of null (reading 'type')".
+   */
+  section('A conditional without ELSE is pushed down, not crashed on');
+
+  {
+    const catalog = {
+      dataset: 'sales',
+      rowCount: 2,
+      columns: [
+        { name: 'Region', dataType: 'string', cardinality: 2, suggestedKind: 'dimension' },
+        { name: 'Sales', dataType: 'number', logicalType: 'real', suggestedKind: 'measure' },
+      ],
+    };
+    const { server, port } = await startStub((url) => {
+      if (url === '/v1/capabilities') return { body: capabilities };
+      if (url === '/v1/sales') return { body: catalog };
+      if (url.includes('/query')) {
+        return {
+          body: {
+            dataset: 'sales',
+            protocolVersion: PROTOCOL_VERSION,
+            columns: ['Region', 'No Else'],
+            columnMeta: [
+              {
+                name: 'Region',
+                kind: 'dimension',
+                dataType: 'string',
+                logicalType: 'string',
+                semanticType: 'nominal',
+                defaultAggregation: 'COUNT',
+              },
+              {
+                name: 'No Else',
+                kind: 'measure',
+                dataType: 'number',
+                logicalType: 'real',
+                semanticType: 'quantitative',
+                defaultAggregation: 'SUM',
+              },
+            ],
+            rows: [['East', 10]],
+            dimensionNames: ['Region'],
+            measureNames: ['No Else'],
+            measureLabels: ['SUM(No Else)'],
+            domain: {},
+            elapsedMs: 1,
+            truncated: false,
+          },
+        };
+      }
+      return { status: 404, body: { error: 'not found', code: 'unknown_dataset' } };
+    });
+
+    const transport = new HttpEngineTransport({ baseUrl: `http://127.0.0.1:${port}` });
+    const dataset = await createRemoteDataset({ name: 'Remote Cond', dataset: 'sales', transport });
+    await dataset.backend.schema();
+
+    check('an IF without ELSE registers',
+      Boolean(await addCalculatedField(dataset, 'No Else', 'IF [Sales] > 0 THEN SUM([Sales]) END')));
+    const fromIf = await dataset.backend.query({
+      fields: [
+        { name: 'Region', kind: 'dimension' },
+        { name: 'No Else', kind: 'measure', aggregation: 'SUM' },
+      ],
+    });
+    check('a query using the IF without ELSE runs', fromIf.table.rowCount === 1,
+      String(fromIf.table.rowCount));
+
+    check('a CASE without ELSE registers',
+      Boolean(await addCalculatedField(dataset, 'No Case', 'CASE 1 WHEN 1 THEN SUM([Sales]) END')));
+    const fromCase = await dataset.backend.query({
+      fields: [
+        { name: 'Region', kind: 'dimension' },
+        { name: 'No Case', kind: 'measure', aggregation: 'SUM' },
+      ],
+    });
+    check('a query using the CASE without ELSE runs', fromCase.table.rowCount === 1,
+      String(fromCase.table.rowCount));
+
+    server.close();
+  }
+
   console.log(`\n${passed} passed, ${failed} failed\n`);
   if (failed > 0) process.exitCode = 1;
 }

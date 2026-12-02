@@ -13,10 +13,10 @@ below was measured, not remembered.
 
 | | |
 |---|---|
-| Commits | 73 total; takeover `bda39ab`, heat-map palettes, sized points and parameters on top; tree clean |
+| Commits | 74 total; takeover `bda39ab`, heat-map palettes, sized points and parameters on top; tree clean |
 | Source | 77 files in `src/`, ~31,000 lines |
-| Unit tests | **974 checks**, 29 suites, all passing |
-| Browser tests | **588 checks**, 16 harnesses, all passing; `verify-join` is conditional (38 checks) |
+| Unit tests | **978 checks**, 29 suites, all passing |
+| Browser tests | **597 checks**, 16 harnesses, all passing; `verify-join` is conditional (38 checks) |
 | Engine wire | `scripts/verify-engine.mjs`: **33 checks** with credentials; 10 public + 1 skip without |
 | Contract | **suite contract v1**, pinned 2026-10-28, **Tier T2**, T4 not adopted |
 | Screenshots | 68, in `docs/screenshots/` |
@@ -1237,18 +1237,33 @@ reference lines and parameter actions are deliberately not wired yet.
   formula; the WORKBOOK draft keeps the parameterised source. Changing a value makes
   the calculation-sync effect replace the affected fields (remove then add) and re-run
   the view; the field editor pre-fills from the draft, not the resolved column.
+- **Measure selector.** The same substitution supports a parameter-driven measure:
+  `CASE [Pick] WHEN 1 THEN SUM([Profit]) WHEN 2 THEN SUM([Sales]) END`, or the
+  shorter `IF [Pick] = 1 THEN SUM([Profit]) ELSE SUM([Sales]) END`. Every branch must
+  be an **aggregate** on a remote source — the engine exposes no rows, so a row-level
+  `CASE ... THEN [Profit]` is still refused with that explanation. The operator hit
+  exactly that: the branches were bare fields. `verify-parameters` now switches
+  Profit → Sales and checks the re-registered formula.
+- **CASE/IF without ELSE.** Such a formula parses to an `if` node with
+  `otherwise: null`. The server's LOD-detection walk dereferenced it, so the field
+  registered and the first query failed with "Cannot read properties of null (reading
+  'type')". Fixed in `dataSource.ts`; `remoteDataset` 60 → 64 pins IF and CASE
+  without ELSE.
 - **Safety.** Renaming or deleting a parameter that any calculation still references
   is refused with a reason; the value can always change.
 - Tests: new `parameters` suite (28: literals, quoted-string safety, dependency
-  detection, validation), `workbookFile` 81 → 85 (round trip + bad entries), and
-  `verify-parameters` (32: create, use, change 2→3, 1.5× view change, reload
-  persistence, rename/delete refusal).
+  detection, validation), `workbookFile` 81 → 85 (round trip + bad entries),
+  `remoteDataset` 60 → 64 (conditionals without ELSE), and `verify-parameters`
+  (41: create, use, change 2→3, 1.5× view change, reload persistence, measure
+  selector, rename/delete refusal).
 
-Evidence: unit **974 / 29**, typecheck clean; browser **588 checks / 16 harnesses**;
+Evidence: unit **978 / 29**, typecheck clean; browser **597 checks / 16 harnesses**;
 bundle `index-CENdiw_R.js`; screenshots `74-parameters-control.png` and
-`75-parameters-calculated.png`. Client-only — no contract or wire change. Deferred:
-parameters in filters, reference lines, titles and dashboard actions; date parameters;
-multi-value list selection.
+`75-parameters-calculated.png`. No contract or wire change — the parameter feature is
+client-only, but the CASE-without-ELSE fix is in the **Plateau server**, so the
+running 5180 process must be restarted to load it. Deferred: parameters in filters,
+reference lines, titles and dashboard actions; date parameters; multi-value list
+selection.
 
 ---
 
@@ -1330,13 +1345,13 @@ multi-value list selection.
 
 ```powershell
 cd tableau-clone
-node scripts/test.mjs                                   # 974 unit checks
+node scripts/test.mjs                                   # 978 unit checks
 npm run test:server                                     # terminal 2: test fixture on :5177
 node e2e/verify-ui.mjs http://127.0.0.1:5177/ "C:/Program Files/Google/Chrome/Application/chrome.exe"
 node scripts/verify-engine.mjs http://127.0.0.1:8080     # 33 wire checks with credentials; 10 + skip without
 ```
 
-Suites: `engine` 77, `lod` 45, `protocol` 58, `httpTransport` 40, `remoteDataset` 60,
+Suites: `engine` 77, `lod` 45, `protocol` 58, `httpTransport` 40, `remoteDataset` 64,
 `queryValidation` 17, `capabilityGating` 47, `tableCalcs` 51, `workbookBackup` 14,
 `split` 35, `axisSelection` 36, `aggregationMenu` 33, `workbookFile` 85,
 `calculationDrafts` 23, `referenceLines` 11, `bins` 30, `setsGroups` 27, `forecast` 30,
@@ -1347,7 +1362,7 @@ Suites: `engine` 77, `lod` 45, `protocol` 58, `httpTransport` 40, `remoteDataset
 Browser harnesses: `verify-ui` 43, `verify-lod` 14, `verify-marks` 29, `verify-viz`
 62, `verify-sort` 15, `verify-treemap` 16, `verify-dashboard` 29, `verify-connect` 104,
 `verify-tablecalc` 14, `verify-split` 16, `verify-measuresplit` 26, `verify-retry` 13,
-`verify-workbook` 97, `verify-test-set` 28, `verify-auth` 50, `verify-parameters` 32,
+`verify-workbook` 97, `verify-test-set` 28, `verify-auth` 50, `verify-parameters` 41,
 `verify-join` 38
 (conditional: needs an engine seeded with `Sales` + `RegionAttr`, and
 `PLATEAU_ENGINE_USER`/`PLATEAU_ENGINE_PASSWORD` when it requires auth; otherwise it
@@ -1363,8 +1378,9 @@ is worth showing.
 
 ## 11. Provenance
 
-73 commits in total. The latest five are the 2026-11-30 takeover (`bda39ab`), its
-docs follow-up (`48d7454`), the heat-map colour-scale change, the sized-point marks
-and workbook parameters; the history before them is described by earlier sessions'
-commit messages, which record what went wrong as well as what was built — including
-four test mistakes and one place where a fix was worse than the bug.
+74 commits in total. The latest six are the 2026-11-30 takeover (`bda39ab`), its
+docs follow-up (`48d7454`), the heat-map colour-scale change, the sized-point marks,
+workbook parameters and the parameter-selector/conditional-without-ELSE follow-up;
+the history before them is described by earlier sessions' commit messages, which
+record what went wrong as well as what was built — including four test mistakes and
+one place where a fix was worse than the bug.
