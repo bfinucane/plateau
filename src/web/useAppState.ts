@@ -34,7 +34,7 @@ import {
 } from './calculations';
 import {
   formulaReferencesParameter,
-  resolveFormulaParameters,
+  resolveAndFoldFormula,
   type WorkbookParameter,
 } from './parameters';
 import {
@@ -1059,7 +1059,7 @@ export function useAppState() {
        * parameterised source: that is what lets a value change resolve the formula
        * again and re-register it with the new value.
        */
-      const resolved = resolveFormulaParameters(formula, state.workbook.parameters);
+      const resolved = resolveAndFoldFormula(formula, state.workbook.parameters);
       const result = await apiAddCalculatedField(state.activeDatasetId, name, resolved, kind);
       const dataset = await fetchDataset(state.activeDatasetId);
       dispatch({ type: 'dataset/updated', dataset });
@@ -1137,7 +1137,7 @@ export function useAppState() {
         .filter((name) => formulaReferencesParameter(draft.formula, name));
       return {
         draft,
-        resolved: resolveFormulaParameters(draft.formula, parameters),
+        resolved: resolveAndFoldFormula(draft.formula, parameters),
         parameterized: names.length > 0,
       };
     });

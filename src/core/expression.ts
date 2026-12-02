@@ -23,7 +23,7 @@
  */
 
 import type { Aggregation, CellValue, DataTable } from './types.js';
-import { parseDate } from './table.js';
+import { buildTableFromRows, parseDate } from './table.js';
 
 export type LodSpec = 'FIXED' | 'INCLUDE' | 'EXCLUDE';
 
@@ -721,6 +721,162 @@ function stableSource(node: AstNode): string {
       return lodFormulaKey(node);
     default:
       return '';
+  }
+}
+
+/**
+ * Renders an AST back to Plateau formula source.
+ *
+ * The parser's own field-name normalisation is not enough here: after constant
+ * folding the chosen expression is sent to the server, so the output must parse
+ * back to the same tree. Parentheses are added around every binary/unary node,
+ * which is redundant but unambiguous.
+ */
+export function formatFormula(node: AstNode): string {
+  switch (node.type) {
+    case 'number':
+      return String(node.value);
+    case 'string':
+      return `'${node.value.replace(/'/g, "''")}'`;
+    case 'boolean':
+      return node.value ? 'TRUE' : 'FALSE';
+    case 'null':
+      return 'NULL';
+    case 'field':
+      return `[${node.name}]`;
+    case 'unary':
+      return node.op === 'NOT'
+        ? `(NOT ${formatFormula(node.operand)})`
+        : `(-${formatFormula(node.operand)})`;
+    case 'binary':
+      return `(${formatFormula(node.left)} ${node.op} ${formatFormula(node.right)})`;
+    case 'call':
+      return `${node.name}(${node.args.map(formatFormula).join(', ')})`;
+    case 'if': {
+      const parts = node.branches.map(
+        (branch, index) =>
+          `${index === 0 ? 'IF' : 'ELSEIF'} ${formatFormula(branch.condition)} ` +
+          `THEN ${formatFormula(branch.result)}`,
+      );
+      if (node.otherwise) parts.push(`ELSE ${formatFormula(node.otherwise)}`);
+      parts.push('END');
+      return parts.join(' ');
+    }
+    case 'lod': {
+      const dimensions = node.dimensions.map((dimension) => `[${dimension}]`).join(', ');
+      const beforeColon = dimensions ? `${node.spec} ${dimensions}` : node.spec;
+      return `{ ${beforeColon} : ${formatFormula(node.expression)} }`;
+    }
+    default:
+      return '';
+  }
+}
+
+/** A table with no fields, used to evaluate a constant condition. */
+const LITERAL_TABLE = buildTableFromRows([], []);
+
+/**
+ * True when a node can be evaluated without a row or a group.
+ *
+ * Calls are deliberately excluded: a function such as `TODAY()` or a random value
+ * would be frozen at registration if it were folded. The selector conditions this
+ * exists for are comparisons of literals.
+ */
+function isLiteralOnly(node: AstNode): boolean {
+  switch (node.type) {
+    case 'number':
+    case 'string':
+    case 'boolean':
+    case 'null':
+      return true;
+    case 'unary':
+      return isLiteralOnly(node.operand);
+    case 'binary':
+      return isLiteralOnly(node.left) && isLiteralOnly(node.right);
+    default:
+      return false;
+  }
+}
+
+function literalTruth(value: CellValue): boolean {
+  if (value === null || value === undefined) return false;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  const text = String(value).trim().toLowerCase();
+  return text !== '' && text !== 'false' && text !== '0';
+}
+
+function literalValue(node: AstNode): CellValue | undefined {
+  try {
+    return evaluateExpression(node, { table: LITERAL_TABLE, row: 0 });
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Folds a conditional whose conditions are constant.
+ *
+ * A workbook parameter is substituted as a literal, so a selector such as
+ * `CASE '1' WHEN '1' THEN SUM([Sales]) WHEN '2' THEN SUM([Quantity]) END` has a
+ * constant condition. The engine refuses string literals in a calculated measure,
+ * and it never needs the unchosen branch: evaluate the condition here and keep only
+ * the chosen expression. The workbook keeps the parameterised source; this folded
+ * form is what goes on the wire.
+ */
+export function foldLiteralConditionals(node: AstNode): AstNode {
+  switch (node.type) {
+    case 'unary':
+      return { ...node, operand: foldLiteralConditionals(node.operand) };
+    case 'binary':
+      return {
+        ...node,
+        left: foldLiteralConditionals(node.left),
+        right: foldLiteralConditionals(node.right),
+      };
+    case 'call':
+      return { ...node, args: node.args.map(foldLiteralConditionals) };
+    case 'lod':
+      return { ...node, expression: foldLiteralConditionals(node.expression) };
+    case 'if': {
+      const kept: { condition: AstNode; result: AstNode }[] = [];
+      for (let index = 0; index < node.branches.length; index += 1) {
+        const branch = node.branches[index];
+        const condition = foldLiteralConditionals(branch.condition);
+        const result = foldLiteralConditionals(branch.result);
+
+        if (isLiteralOnly(condition)) {
+          const value = literalValue(condition);
+          if (value !== undefined) {
+            if (literalTruth(value)) return result;
+            // A constant false branch can never contribute; drop it.
+            continue;
+          }
+        }
+
+        // Unknown or non-constant from here on: the remaining branches are reachable
+        // only if this one is false, so keep this branch and all later ones intact.
+        kept.push({ condition, result });
+        for (let rest = index + 1; rest < node.branches.length; rest += 1) {
+          kept.push({
+            condition: foldLiteralConditionals(node.branches[rest].condition),
+            result: foldLiteralConditionals(node.branches[rest].result),
+          });
+        }
+        return {
+          type: 'if',
+          branches: kept,
+          otherwise: node.otherwise ? foldLiteralConditionals(node.otherwise) : null,
+        };
+      }
+
+      // Every condition was constant false.
+      return node.otherwise
+        ? foldLiteralConditionals(node.otherwise)
+        : { type: 'null' };
+    }
+    default:
+      return node;
   }
 }
 

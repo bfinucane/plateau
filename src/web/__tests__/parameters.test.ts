@@ -13,6 +13,7 @@ import {
   parameterProblem,
   quoteFormulaString,
   referencedParameterNames,
+  resolveAndFoldFormula,
   resolveFormulaParameters,
   type WorkbookParameter,
 } from '../parameters';
@@ -148,6 +149,57 @@ section('Type changes coerce the current value');
   check('a boolean from text', coerceParameterValue('boolean', 'x') === true);
   check('a list value clamps to the first allowed value',
     coerceParameterValue('list', 'Nope', ['West', 'East']) === 'West');
+}
+
+section('A list parameter folds a measure selector to the chosen branch');
+
+{
+  const pickList: WorkbookParameter = {
+    id: 'p-pick',
+    name: 'Pick',
+    type: 'list',
+    value: '1',
+    allowed: ['1', '2'],
+  };
+  const selector =
+    "CASE [Pick] WHEN '1' THEN SUM([Sales]) WHEN '2' THEN SUM([Quantity]) END";
+
+  check('the first list value folds to the first aggregate',
+    resolveAndFoldFormula(selector, [pickList]) === 'SUM([Sales])',
+    resolveAndFoldFormula(selector, [pickList]));
+  check('the second list value folds to the second aggregate',
+    resolveAndFoldFormula(selector, [{ ...pickList, value: '2' }]) === 'SUM([Quantity])',
+    resolveAndFoldFormula(selector, [{ ...pickList, value: '2' }]));
+  check('a numeric WHEN matches a numeric list value loosely',
+    resolveAndFoldFormula(
+      'CASE [Pick] WHEN 1 THEN SUM([Sales]) ELSE SUM([Quantity]) END',
+      [pickList],
+    ) === 'SUM([Sales])',
+    resolveAndFoldFormula(
+      'CASE [Pick] WHEN 1 THEN SUM([Sales]) ELSE SUM([Quantity]) END',
+      [pickList],
+    ));
+  check('a number parameter folds the same way',
+    resolveAndFoldFormula(
+      'CASE [Pick] WHEN 1 THEN SUM([Sales]) WHEN 2 THEN SUM([Quantity]) END',
+      [{ id: 'p-num', name: 'Pick', type: 'number', value: 2 }],
+    ) === 'SUM([Quantity])',
+    resolveAndFoldFormula(
+      'CASE [Pick] WHEN 1 THEN SUM([Sales]) WHEN 2 THEN SUM([Quantity]) END',
+      [{ id: 'p-num', name: 'Pick', type: 'number', value: 2 }],
+    ));
+
+  const nonLiteral = resolveAndFoldFormula(
+    "IF [Region] = 'East' THEN SUM([Sales]) ELSE SUM([Quantity]) END",
+    [pickList],
+  );
+  check('a field condition is not folded',
+    /^IF /.test(nonLiteral) && nonLiteral.includes('[Region]'), nonLiteral);
+
+  check('a formula without parameters is unchanged',
+    resolveAndFoldFormula('[Sales] + 1', []) === '[Sales] + 1');
+  check('a syntax error is returned for the server to report',
+    resolveAndFoldFormula('IF', [pickList]) === 'IF');
 }
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

@@ -179,6 +179,48 @@ const createNumberParameter = async (name, value) => {
   return clickButton('Create parameter');
 };
 
+/** Creates a list parameter (values are one per line) through the dialog. */
+const createListParameter = async (name, values) => {
+  const opened = await clickButton('+ New parameter');
+  await sleep(600);
+  if (opened !== 'ok') return opened;
+  await setInputBySelector('[aria-label="New parameter"] .calc-main input[type=text]', name);
+  const typed = await evaluate(`(() => {
+    const select = document.querySelector('[aria-label="New parameter"] .calc-main select');
+    if (!select) return 'missing';
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+    setter.call(select, 'list');
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return 'ok';
+  })()`);
+  if (typed !== 'ok') return typed;
+  await sleep(500);
+  const filled = await evaluate(`(() => {
+    const area = document.querySelector('[aria-label="New parameter"] textarea');
+    if (!area) return 'missing';
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(area, ${JSON.stringify(values)});
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    return 'ok';
+  })()`);
+  if (filled !== 'ok') return filled;
+  await sleep(400);
+  return clickButton('Create parameter');
+};
+
+/** Chooses a list parameter's current value (selects commit immediately). */
+const setListParameterValue = (name, value) =>
+  evaluate(`(() => {
+    const row = [...document.querySelectorAll('.parameter-row')]
+      .find(r => r.querySelector('.field-name')?.textContent.trim() === ${JSON.stringify(name)});
+    const select = row?.querySelector('.parameter-control select');
+    if (!select) return 'missing';
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+    setter.call(select, ${JSON.stringify(value)});
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return 'ok';
+  })()`);
+
 /** Commits a parameter value by name (focus, input, then blur). */
 const setParameterValueByName = async (name, value) => {
   const result = await evaluate(`(() => {
@@ -295,7 +337,7 @@ try {
   const resolved = await serverFormulas();
   console.log('  server formulas:', JSON.stringify(resolved));
   check('the server received the resolved literal',
-    resolved['Profit x2'] === 'SUM([Profit]) * 2', JSON.stringify(resolved));
+    resolved['Profit x2'] === '(SUM([Profit]) * 2)', JSON.stringify(resolved));
 
   const workbook = await savedWorkbook();
   const draft = (workbook?.calculations ?? []).find((entry) => entry.name === 'Profit x2');
@@ -345,7 +387,7 @@ try {
 
   const resolvedAgain = await serverFormulas();
   check('the field was re-registered with the new literal',
-    resolvedAgain['Profit x2'] === 'SUM([Profit]) * 3', JSON.stringify(resolvedAgain));
+    resolvedAgain['Profit x2'] === '(SUM([Profit]) * 3)', JSON.stringify(resolvedAgain));
   check('the workbook draft still carries the reference',
     (await savedWorkbook())?.calculations?.find((entry) => entry.name === 'Profit x2')
       ?.formula === 'SUM([Profit]) * [Multiplier]');
@@ -365,11 +407,11 @@ try {
   let reloadedFormula = '';
   for (let attempt = 0; attempt < 20; attempt++) {
     reloadedFormula = (await serverFormulas())['Profit x2'] ?? '';
-    if (reloadedFormula === 'SUM([Profit]) * 3') break;
+    if (reloadedFormula === '(SUM([Profit]) * 3)') break;
     await sleep(300);
   }
   check('the restored field is registered with the current value',
-    reloadedFormula === 'SUM([Profit]) * 3', reloadedFormula);
+    reloadedFormula === '(SUM([Profit]) * 3)', reloadedFormula);
 
   // ------------------------------------------ parameter as measure selector ---
   section('A parameter can select which measure is aggregated');
@@ -389,8 +431,8 @@ try {
 
   const selectorFormula = (await serverFormulas())['Measure Switch'];
   console.log('  selector formula:', selectorFormula);
-  check('the selector resolves to the first branch',
-    selectorFormula === 'CASE 1 WHEN 1 THEN SUM([Profit]) WHEN 2 THEN SUM([Sales]) END',
+  check('the constant selector is folded to the first aggregate',
+    selectorFormula === 'SUM([Profit])',
     String(selectorFormula));
 
   await clearSheet();
@@ -410,9 +452,57 @@ try {
     `${profitSum} -> ${salesSum}`);
 
   const switchedFormula = (await serverFormulas())['Measure Switch'];
-  check('the selector was re-registered with the second branch',
-    switchedFormula === 'CASE 2 WHEN 1 THEN SUM([Profit]) WHEN 2 THEN SUM([Sales]) END',
+  check('the constant selector is re-registered with the second aggregate',
+    switchedFormula === 'SUM([Sales])',
     String(switchedFormula));
+
+  // ---------------------------------------------- a LIST parameter selector ---
+  section('A list parameter folds a selector, keeping string literals off the wire');
+
+  check('a list parameter is created', (await createListParameter('PickList', '1\n2')) === 'ok');
+  await sleep(1200);
+  check('the list selector dialog opens', (await clickButton('New calculated field')) === 'ok');
+  await sleep(700);
+  await setInputBySelector('.calc-body .calc-main input[type=text]', 'List Switch');
+  await setInputBySelector(
+    '#calc-formula',
+    "CASE [PickList] WHEN '1' THEN SUM([Profit]) WHEN '2' THEN SUM([Sales]) END",
+  );
+  await sleep(400);
+  check('the list selector is created', (await clickButton('Create field')) === 'ok');
+  await sleep(2500);
+
+  const listFormula = (await serverFormulas())['List Switch'];
+  console.log('  list selector server formula:', listFormula);
+  check('the constant CASE is folded to the chosen aggregate',
+    listFormula === 'SUM([Profit])', String(listFormula));
+  const listDraft = (await savedWorkbook())?.calculations?.find(
+    (entry) => entry.name === 'List Switch',
+  );
+  check('the workbook keeps the parameterised selector',
+    listDraft?.formula ===
+      "CASE [PickList] WHEN '1' THEN SUM([Profit]) WHEN '2' THEN SUM([Sales]) END",
+    String(listDraft?.formula));
+
+  await clearSheet();
+  await sleep(700);
+  check('Category is placed for the list selector', await place('Category'));
+  check('the list selector is placed', await place('List Switch'));
+  await sleep(3200);
+  const listProfit = await seriesSum();
+  console.log('  list branch sum (profit):', listProfit);
+  check('the list selector plots the first measure', typeof listProfit === 'number');
+
+  check('the list value is changed to 2', (await setListParameterValue('PickList', '2')) === 'ok');
+  await sleep(3500);
+  const listSales = await seriesSum();
+  console.log('  list branch sum (sales):', listSales);
+  check('changing the list value switches the aggregate',
+    typeof listProfit === 'number' && typeof listSales === 'number' &&
+      Math.abs(listSales - listProfit) > 1, `${listProfit} -> ${listSales}`);
+  check('the list selector re-registers with the second aggregate',
+    (await serverFormulas())['List Switch'] === 'SUM([Sales])',
+    JSON.stringify(await serverFormulas()));
 
   // ------------------------------------------------- rename and delete ---
   section('A parameter in use cannot be renamed or deleted silently');

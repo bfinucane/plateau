@@ -165,6 +165,19 @@ rows, so a row-level `CASE ... THEN [Profit]` is refused with an explanation. An
 `IF` with an `ELSE` works the same way and is the shortest form:
 `IF [Pick] = 1 THEN SUM([Profit]) ELSE SUM([Sales]) END`.
 
+A **list** parameter works too:
+
+```
+CASE [Pick] WHEN '1' THEN SUM([Profit]) WHEN '2' THEN SUM([Sales]) END
+```
+
+Once the parameter is substituted the condition is constant, so Plateau evaluates it
+locally and sends only the chosen aggregate. The string literal — and the unchosen
+branches — never reach the engine, which is what refused `'1'` before. A condition
+over a field (`CASE [Region] ...`) is not constant and is not folded; that still
+needs engine support. `WHEN 1` and `WHEN '1'` both match a list value `'1'`, because
+equality compares numerically when both sides parse as numbers.
+
 The remaining marks:
 
 ![Monthly trend](docs/screenshots/03-line-monthly.png)
@@ -390,7 +403,7 @@ npm run serve    # http://127.0.0.1:5177
 ### Verifying it works
 
 ```bash
-npm test         # 1078 unit checks, 30 suites
+npm test         # 1094 unit checks, 30 suites
 npm run typecheck
 ```
 
@@ -445,7 +458,7 @@ node e2e/verify-workbook.mjs   # 97 checks: save, start-up restore, menu, JSON f
 node e2e/verify-test-set.mjs   # 28 checks: opens workbooks/test-set.json, renders every sheet, checks the tab strip
 node e2e/verify-join.mjs       # 38 checks: joins against a SEEDED engine (Sales + RegionAttr); skips without one, and without credentials on an auth engine
 node e2e/verify-auth.mjs       # 50 checks: authRequired gate, login, bearer on every call, expiry re-sign-in, sign-out, no token in the browser
-node e2e/verify-parameters.mjs # 41 checks: parameter control, calculated-field use, value change, reload, measure selector, rename/delete refusal
+node e2e/verify-parameters.mjs # 52 checks: parameter control, calculated-field use, value change, reload, measure selectors (number and list), rename/delete refusal
 node e2e/capture-marks.mjs     # regenerates heat map / waterfall / scatter screenshots
 # Real-engine smoke test: read-only wire checks against a running engine
 node scripts/verify-engine.mjs http://127.0.0.1:8080
@@ -460,7 +473,7 @@ writes nothing. If the engine requires authentication it checks the 401 first, t
 skips the protected checks unless `PLATEAU_ENGINE_USER` and `PLATEAU_ENGINE_PASSWORD`
 are set — a skip is reported, never counted as a pass.
 
-Total: **1708 checks** — 1078 unit, 597 browser (16 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
+Total: **1735 checks** — 1094 unit, 608 browser (16 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
 
 | Unit suite | Checks | Covers |
 | --- | --- | --- |
@@ -491,8 +504,8 @@ Total: **1708 checks** — 1078 unit, 597 browser (16 harnesses; `verify-join` i
 | join API | 16 | register, edit and clear joins without re-registering; query carries `joins[]` |
 | date dimension | 18 | date typing, granularity, gated `datePart`, range filters, measure-cube roll-up |
 | join aliases | 26 | symmetric qualified names, used-attribute projection, capability gating |
-| parameters | 28 | literals, quoted-string safety, name/value validation, dependency detection |
-| formula syntax | 100 | IF/CASE forms, every AST walker, aggregate vs row-level classification, no-ELSE evaluation |
+| parameters | 35 | literals, quoted-string safety, name/value validation, dependency detection |
+| formula syntax | 109 | IF/CASE forms, every AST walker, aggregate vs row-level classification, no-ELSE evaluation |
 | sized marks | 18 | Circle/Square point area from a measure on Size, colour split, clustered measures, reference lines |
 
 Both browser and transport suites run against the real thing — a loopback HTTP
@@ -804,7 +817,7 @@ them as zeros — a trend line fitted through `(0, 0)` looks reasonable and is w
   trend projection, not a statistical model — the engine is not asked to forecast.
 - A 14-sheet starter test set that renders every mark family, checked sheet-by-sheet
   in the browser
-- 1708 checks green (1078 unit, 597 browser; `verify-join` is conditional)
+- 1735 checks green (1094 unit, 608 browser; `verify-join` is conditional)
 
 ### Connecting to an engine
 

@@ -26,6 +26,8 @@ import {
   containsAggregate,
   containsLod,
   evaluateExpression,
+  foldLiteralConditionals,
+  formatFormula,
   parseFormula,
   type AstNode,
   type EvalContext,
@@ -336,6 +338,55 @@ for (const entry of EVAL) {
       error instanceof Error ? `${error.name}: ${error.message}` : String(error),
     );
   }
+}
+
+section('Constant folding keeps only the chosen branch');
+
+{
+  const fold = (formula: string): string =>
+    formatFormula(foldLiteralConditionals(parseFormula(formula)));
+
+  check('a string-list CASE folds to the chosen aggregate',
+    fold("CASE '1' WHEN '1' THEN SUM([Sales]) WHEN '2' THEN SUM([Quantity]) END") ===
+      'SUM([Sales])',
+    fold("CASE '1' WHEN '1' THEN SUM([Sales]) WHEN '2' THEN SUM([Quantity]) END"));
+  check('a numeric CASE folds to the chosen aggregate',
+    fold('CASE 2 WHEN 1 THEN SUM([Sales]) WHEN 2 THEN SUM([Quantity]) END') ===
+      'SUM([Quantity])',
+    fold('CASE 2 WHEN 1 THEN SUM([Sales]) WHEN 2 THEN SUM([Quantity]) END'));
+  check('a numeric string compares loosely to a number',
+    fold("CASE '1' WHEN 1 THEN SUM([Sales]) WHEN 2 THEN SUM([Quantity]) END") ===
+      'SUM([Sales])',
+    fold("CASE '1' WHEN 1 THEN SUM([Sales]) WHEN 2 THEN SUM([Quantity]) END"));
+  check('an IF folds to its THEN branch',
+    fold('IF 1 = 1 THEN SUM([Sales]) ELSE SUM([Quantity]) END') === 'SUM([Sales])',
+    fold('IF 1 = 1 THEN SUM([Sales]) ELSE SUM([Quantity]) END'));
+  check('a false conditional with no ELSE folds to NULL',
+    fold("CASE '3' WHEN '1' THEN SUM([Sales]) END") === 'NULL',
+    fold("CASE '3' WHEN '1' THEN SUM([Sales]) END"));
+  check('the ELSE branch is chosen when no WHEN matches',
+    fold("CASE '3' WHEN '1' THEN SUM([Sales]) ELSE SUM([Quantity]) END") ===
+      'SUM([Quantity])',
+    fold("CASE '3' WHEN '1' THEN SUM([Sales]) ELSE SUM([Quantity]) END"));
+  check('nested literals fold through both levels',
+    fold('IF 1 = 1 THEN IF 1 = 2 THEN SUM([A]) ELSE SUM([B]) END END') === 'SUM([B])',
+    fold('IF 1 = 1 THEN IF 1 = 2 THEN SUM([A]) ELSE SUM([B]) END END'));
+
+  const nonLiteral = fold("IF [Region] = 'East' THEN SUM([Sales]) ELSE SUM([Quantity]) END");
+  check('a non-literal condition is left as an IF',
+    /^IF /.test(nonLiteral) && nonLiteral.includes('[Region]'), nonLiteral);
+
+  const complex = fold(
+    'CASE 2 WHEN 1 THEN SUM([Sales]) WHEN 2 THEN LEFT([Name], 3) END',
+  );
+  let reparsed = false;
+  try {
+    parseFormula(complex);
+    reparsed = true;
+  } catch {
+    reparsed = false;
+  }
+  check('the folded source parses again', reparsed, complex);
 }
 
 section('Walking a formula reports its vocabulary and fields');

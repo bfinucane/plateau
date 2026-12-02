@@ -13,14 +13,14 @@ below was measured, not remembered.
 
 | | |
 |---|---|
-| Commits | 75 total; takeover `bda39ab`, heat-map palettes, sized points, parameters and the formula-syntax suite on top; tree clean |
+| Commits | 76 total; takeover `bda39ab`, heat-map palettes, sized points, parameters and the formula-syntax suite on top; tree clean |
 | Source | 77 files in `src/`, ~31,000 lines |
-| Unit tests | **1078 checks**, 30 suites, all passing |
-| Browser tests | **597 checks**, 16 harnesses, all passing; `verify-join` is conditional (38 checks) |
+| Unit tests | **1094 checks**, 30 suites, all passing |
+| Browser tests | **608 checks**, 16 harnesses, all passing; `verify-join` is conditional (38 checks) |
 | Engine wire | `scripts/verify-engine.mjs`: **33 checks** with credentials; 10 public + 1 skip without |
 | Contract | **suite contract v1**, pinned 2026-10-28, **Tier T2**, T4 not adopted |
 | Screenshots | 68, in `docs/screenshots/` |
-| Bundle | `index-CENdiw_R.js` (app) + `echarts`/`react` vendor chunks |
+| Bundle | `index-B2PAbsSB.js` (app) + `echarts`/`react` vendor chunks |
 | Workbooks | `workbooks/test-set.json` — 14 sheets + dashboard, used by a harness |
 | Remote | `origin` → https://github.com/bfinucane/plateau.git |
 | Engine | separate tree `Patricia/olap_engine`, HEAD `ef6302c` when last verified |
@@ -1268,7 +1268,7 @@ selection.
 ### 8.34 Formula-syntax regression suite (2026-12-02)
 
 The CASE-without-ELSE crash and the lowercase-keyword bug were both things a formula
-can do while still "parsing". The new `formulaSyntax` suite (100 checks) pins the syntax
+can do while still "parsing". The new `formulaSyntax` suite (109 checks) pins the syntax
 layer:
 
 - **20 valid formulas** — IF/ELSEIF/ELSE, simple and searched CASE, no-ELSE, nested,
@@ -1292,9 +1292,40 @@ layer:
 Found and fixed: `parseIf`/`parseCase` consumed the keyword with a case-sensitive
 `expect('ident', 'IF'/'CASE')` even though `parsePrimary` matched it case-insensitively,
 so lowercase `if`/`case` failed. Both now consume with `next()`. Evidence: unit
-**1078 / 30**, typecheck clean; the client bundle is unchanged (the parser is
-server/test-side), so the running 5180 server needs a restart to load the parser fix
-along with the earlier server fixes.
+**1094 / 30**, typecheck clean; the parser is server/test-side, so the 5180 server
+needs a restart to load that fix. (The later folding round does change the client
+bundle; see §8.35.)
+
+### 8.35 Literal-conditional folding (2026-12-02)
+
+A **List** parameter substitutes a string, so
+`CASE [Pick] WHEN '1' THEN SUM([Sales]) ...` sent a string literal inside a
+calculated measure — which the engine refuses ("string literals are not supported in
+a calculated measure yet", `calc.rs`). The condition is constant after substitution,
+so the client now folds it instead of pushing the conditional down:
+
+- `formatFormula(ast)` renders an AST back to Plateau source.
+- `foldLiteralConditionals(ast)` evaluates conditions made only of literals, drops
+  constant-false branches, returns the chosen branch, and `NULL` when no branch
+  matches without an ELSE. Non-literal conditions stay an IF with folded children.
+  Calls are never folded (a time-dependent function would be frozen), and neither are
+  field or aggregate conditions.
+- `resolveAndFoldFormula` resolves parameters, folds and formats; if the formula does
+  not parse it returns the resolved source for the server to report. A formula with no
+  parameter reference is left exactly as written.
+- Used by `createCalculated` and the calculation-sync effect. The workbook keeps the
+  parameterised source; the server receives `SUM([Profit])` for
+  `CASE '1' WHEN '1' THEN SUM([Profit]) ...`.
+- This is what makes **list** (and text) parameters work as measure selectors without
+  an engine change: no string literal and no unused branches reach the engine. A
+  condition over a field (`CASE [Region] ...`) is not constant and is not folded.
+- Tests: `formulaSyntax` +9 (folding and format round-trip), `parameters` +7 (list and
+  number selection, non-literal left alone), `verify-parameters` +11 (a list parameter
+  switching the plotted measure end to end).
+
+Evidence: unit **1094 / 30**, browser **608 / 16**; bundle `index-B2PAbsSB.js`.
+Client-side, so a page refresh loads it; the earlier server parser fixes still need the
+5180 restart.
 
 ---
 
@@ -1376,7 +1407,7 @@ along with the earlier server fixes.
 
 ```powershell
 cd tableau-clone
-node scripts/test.mjs                                   # 1078 unit checks
+node scripts/test.mjs                                   # 1094 unit checks
 npm run test:server                                     # terminal 2: test fixture on :5177
 node e2e/verify-ui.mjs http://127.0.0.1:5177/ "C:/Program Files/Google/Chrome/Application/chrome.exe"
 node scripts/verify-engine.mjs http://127.0.0.1:8080     # 33 wire checks with credentials; 10 + skip without
@@ -1388,12 +1419,12 @@ Suites: `engine` 77, `lod` 45, `protocol` 58, `httpTransport` 40, `remoteDataset
 `calculationDrafts` 23, `referenceLines` 11, `bins` 30, `setsGroups` 27, `forecast` 30,
 `nullCells` 22, `markInference` 7, `axisNesting` 42, `join` 36, `joinSelection` 12,
 `joinAPI` 16, `engineAuth` 30, `dateDimension` 18, `joinAlias` 26, `sizedMarks` 18,
-`parameters` 28, `formulaSyntax` 100.
+`parameters` 35, `formulaSyntax` 109.
 
 Browser harnesses: `verify-ui` 43, `verify-lod` 14, `verify-marks` 29, `verify-viz`
 62, `verify-sort` 15, `verify-treemap` 16, `verify-dashboard` 29, `verify-connect` 104,
 `verify-tablecalc` 14, `verify-split` 16, `verify-measuresplit` 26, `verify-retry` 13,
-`verify-workbook` 97, `verify-test-set` 28, `verify-auth` 50, `verify-parameters` 41,
+`verify-workbook` 97, `verify-test-set` 28, `verify-auth` 50, `verify-parameters` 52,
 `verify-join` 38
 (conditional: needs an engine seeded with `Sales` + `RegionAttr`, and
 `PLATEAU_ENGINE_USER`/`PLATEAU_ENGINE_PASSWORD` when it requires auth; otherwise it
@@ -1409,9 +1440,10 @@ is worth showing.
 
 ## 11. Provenance
 
-75 commits in total. The latest seven are the 2026-11-30 takeover (`bda39ab`), its
+76 commits in total. The latest eight are the 2026-11-30 takeover (`bda39ab`), its
 docs follow-up (`48d7454`), the heat-map colour-scale change, the sized-point marks,
-workbook parameters, the parameter-selector/conditional-without-ELSE follow-up and
-the formula-syntax suite; the history before them is described by earlier sessions'
-commit messages, which record what went wrong as well as what was built — including
-four test mistakes and one place where a fix was worse than the bug.
+workbook parameters, the parameter-selector/conditional-without-ELSE follow-up, the
+formula-syntax suite and literal-conditional folding; the history before them is
+described by earlier sessions' commit messages, which record what went wrong as well
+as what was built — including four test mistakes and one place where a fix was worse
+than the bug.

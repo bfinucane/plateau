@@ -13,6 +13,11 @@
  */
 
 import type { CellValue } from './api';
+import {
+  foldLiteralConditionals,
+  formatFormula,
+  parseFormula,
+} from '../core/expression.js';
 
 /** The value kinds a parameter may hold. Dates are deliberately not here yet. */
 export type ParameterType = 'number' | 'string' | 'boolean' | 'list';
@@ -142,6 +147,33 @@ export function resolveFormulaParameters(
     const parameter = parameterByName(parameters, name);
     return parameter ? parameterLiteral(parameter) ?? undefined : undefined;
   });
+}
+
+/**
+ * Resolves parameters and folds any conditional whose condition became constant.
+ *
+ * A list parameter is a string, so `CASE [Pick] WHEN '1' THEN SUM([A]) ...` would
+ * otherwise send a string literal into a calculated measure — which the engine
+ * refuses. The condition is constant once the parameter is substituted, so only the
+ * chosen branch needs to travel. If the formula does not parse, the resolved source
+ * is returned unchanged and the server reports the syntax error.
+ */
+export function resolveAndFoldFormula(
+  formula: string,
+  parameters: WorkbookParameter[],
+): string {
+  if (parameters.length === 0) return formula;
+  // Leave formulas that do not use a parameter exactly as written: folding is only
+  // about a reference that became a constant.
+  if (!parameters.some((parameter) => formulaReferencesParameter(formula, parameter.name))) {
+    return formula;
+  }
+  const resolved = resolveFormulaParameters(formula, parameters);
+  try {
+    return formatFormula(foldLiteralConditionals(parseFormula(resolved)));
+  } catch {
+    return resolved;
+  }
 }
 
 /** True when `formula` references the named parameter outside a string literal. */
