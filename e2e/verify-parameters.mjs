@@ -168,6 +168,23 @@ const clearSheet = () =>
     return true;
   })()`);
 
+/** Double-clicks a field row, opening it in the Values inspector. */
+const inspectField = (name) =>
+  evaluate(`(() => {
+    const row = [...document.querySelectorAll('.field-row')]
+      .find(r => r.querySelector('.field-name')?.textContent.trim() === ${JSON.stringify(name)});
+    if (!row) return 'missing';
+    row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    return 'ok';
+  })()`);
+
+const inspectorText = () =>
+  evaluate(`(() => {
+    const title = document.querySelector('.inspector-title')?.textContent ?? '';
+    const formula = document.querySelector('.inspector-formula')?.textContent ?? '';
+    return title + '|' + formula;
+  })()`);
+
 /** Creates a number parameter through the dialog. */
 const createNumberParameter = async (name, value) => {
   const opened = await clickButton('+ New parameter');
@@ -179,8 +196,8 @@ const createNumberParameter = async (name, value) => {
   return clickButton('Create parameter');
 };
 
-/** Creates a list parameter (values are one per line) through the dialog. */
-const createListParameter = async (name, values) => {
+/** Creates a list parameter (values one per line, optional value=label lines). */
+const createListParameter = async (name, values, labels = '') => {
   const opened = await clickButton('+ New parameter');
   await sleep(600);
   if (opened !== 'ok') return opened;
@@ -196,17 +213,33 @@ const createListParameter = async (name, values) => {
   if (typed !== 'ok') return typed;
   await sleep(500);
   const filled = await evaluate(`(() => {
-    const area = document.querySelector('[aria-label="New parameter"] textarea');
-    if (!area) return 'missing';
+    const areas = document.querySelectorAll('[aria-label="New parameter"] textarea');
+    if (areas.length === 0) return 'missing';
     const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-    setter.call(area, ${JSON.stringify(values)});
-    area.dispatchEvent(new Event('input', { bubbles: true }));
+    setter.call(areas[0], ${JSON.stringify(values)});
+    areas[0].dispatchEvent(new Event('input', { bubbles: true }));
+    if (areas[1] && ${JSON.stringify(labels)}) {
+      setter.call(areas[1], ${JSON.stringify(labels)});
+      areas[1].dispatchEvent(new Event('input', { bubbles: true }));
+    }
     return 'ok';
   })()`);
   if (filled !== 'ok') return filled;
   await sleep(400);
   return clickButton('Create parameter');
 };
+
+const listParameterControl = (name) =>
+  evaluate(`(() => {
+    const row = [...document.querySelectorAll('.parameter-row')]
+      .find(r => r.querySelector('.field-name')?.textContent.trim() === ${JSON.stringify(name)});
+    const select = row?.querySelector('.parameter-control select');
+    if (!select) return null;
+    return {
+      value: select.value,
+      options: [...select.options].map(o => ({ value: o.value, text: o.textContent.trim() })),
+    };
+  })()`);
 
 /** Chooses a list parameter's current value (selects commit immediately). */
 const setListParameterValue = (name, value) =>
@@ -362,6 +395,13 @@ try {
   console.log('  series sum before:', before);
   check('the calculated measure is plotted', typeof before === 'number');
 
+  check('the calculated field is inspected', (await inspectField('Profit x2')) === 'ok');
+  await sleep(900);
+  const inspectorBefore = await inspectorText();
+  console.log('  inspector before:', inspectorBefore);
+  check('the Values pane shows the field and its resolved formula',
+    /Profit x2/.test(inspectorBefore) && /\* 2/.test(inspectorBefore), inspectorBefore);
+
   check('the parameter value is changed to 3', await evaluate(`(() => {
     const input = document.querySelector('.parameter-row .parameter-control input');
     if (!input) return 'missing';
@@ -391,6 +431,10 @@ try {
   check('the workbook draft still carries the reference',
     (await savedWorkbook())?.calculations?.find((entry) => entry.name === 'Profit x2')
       ?.formula === 'SUM([Profit]) * [Multiplier]');
+  const inspectorAfter = await inspectorText();
+  console.log('  inspector after:', inspectorAfter);
+  check('the Values pane follows the parameter change without another double-click',
+    /\* 3/.test(inspectorAfter), inspectorAfter);
   await screenshot('param-02-calculated.png');
 
   // ------------------------------------------------------------ reload ---
@@ -459,8 +503,16 @@ try {
   // ---------------------------------------------- a LIST parameter selector ---
   section('A list parameter folds a selector, keeping string literals off the wire');
 
-  check('a list parameter is created', (await createListParameter('PickList', '1\n2')) === 'ok');
+  check('a list parameter is created',
+    (await createListParameter('PickList', '1\n2', '1=Profit\n2=Sales')) === 'ok');
   await sleep(1200);
+  const listControl = await listParameterControl('PickList');
+  console.log('  list control:', JSON.stringify(listControl));
+  check('the list control shows display labels while keeping internal values',
+    listControl?.value === '1' &&
+      listControl.options.find((option) => option.value === '1')?.text === 'Profit' &&
+      listControl.options.find((option) => option.value === '2')?.text === 'Sales',
+    JSON.stringify(listControl));
   check('the list selector dialog opens', (await clickButton('New calculated field')) === 'ok');
   await sleep(700);
   await setInputBySelector('.calc-body .calc-main input[type=text]', 'List Switch');

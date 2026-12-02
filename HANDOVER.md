@@ -13,14 +13,14 @@ below was measured, not remembered.
 
 | | |
 |---|---|
-| Commits | 76 total; takeover `bda39ab`, heat-map palettes, sized points, parameters and the formula-syntax suite on top; tree clean |
+| Commits | 77 total; takeover `bda39ab`, heat-map palettes, sized points, parameters and the formula-syntax suite on top; tree clean |
 | Source | 77 files in `src/`, ~31,000 lines |
-| Unit tests | **1094 checks**, 30 suites, all passing |
-| Browser tests | **608 checks**, 16 harnesses, all passing; `verify-join` is conditional (38 checks) |
+| Unit tests | **1098 checks**, 30 suites, all passing |
+| Browser tests | **612 checks**, 16 harnesses, all passing; `verify-join` is conditional (38 checks) |
 | Engine wire | `scripts/verify-engine.mjs`: **33 checks** with credentials; 10 public + 1 skip without |
 | Contract | **suite contract v1**, pinned 2026-10-28, **Tier T2**, T4 not adopted |
 | Screenshots | 68, in `docs/screenshots/` |
-| Bundle | `index-B2PAbsSB.js` (app) + `echarts`/`react` vendor chunks |
+| Bundle | `index-BmzRPp49.js` (app) + `echarts`/`react` vendor chunks |
 | Workbooks | `workbooks/test-set.json` — 14 sheets + dashboard, used by a harness |
 | Remote | `origin` → https://github.com/bfinucane/plateau.git |
 | Engine | separate tree `Patricia/olap_engine`, HEAD `ef6302c` when last verified |
@@ -1327,6 +1327,28 @@ Evidence: unit **1094 / 30**, browser **608 / 16**; bundle `index-B2PAbsSB.js`.
 Client-side, so a page refresh loads it; the earlier server parser fixes still need the
 5180 restart.
 
+### 8.36 Parameter display labels and the inspector (2026-12-02)
+
+- **Display labels.** A list parameter may carry `labels` (internal value → control
+  text). The parameter dialog has an optional `value=label` per line field; the data
+  pane's select and the dialog's current-value select show the label, while formulas
+  keep using the internal value (so `1` still resolves to `'1'`). Unknown/removed
+  values' labels are dropped on load; the workbook round-trips the map.
+- **The Values pane followed a stale snapshot.** It held the `ColumnInfo` captured on
+  double-click. When a parameter change re-registered the calculated field, the
+  preview effect's dependencies (`inspectedField`, dataset id) did not change, so the
+  pane kept the old formula/values until the field was double-clicked again. The pane
+  now resolves `inspectedColumn` from the current dataset on every update and keys the
+  preview on it; the formula and sampled values refresh in place. The test opens the
+  inspector at `Multiplier = 2` (`(SUM([Profit]) * 2)`) and sees `* 3` after the
+  change without another double-click.
+- Tests: `parameters` 35 → 38 (label display vs literal, folding), `workbookFile`
+  85 → 86 (labels round-trip), `verify-parameters` 52 → 56 (inspector before/after,
+  list labels).
+
+Evidence: unit **1098 / 30**, browser **612 / 16**; bundle `index-BmzRPp49.js`.
+Client-side only — refresh 5180.
+
 ---
 
 ## 9. Traps
@@ -1407,7 +1429,7 @@ Client-side, so a page refresh loads it; the earlier server parser fixes still n
 
 ```powershell
 cd tableau-clone
-node scripts/test.mjs                                   # 1094 unit checks
+node scripts/test.mjs                                   # 1098 unit checks
 npm run test:server                                     # terminal 2: test fixture on :5177
 node e2e/verify-ui.mjs http://127.0.0.1:5177/ "C:/Program Files/Google/Chrome/Application/chrome.exe"
 node scripts/verify-engine.mjs http://127.0.0.1:8080     # 33 wire checks with credentials; 10 + skip without
@@ -1415,16 +1437,16 @@ node scripts/verify-engine.mjs http://127.0.0.1:8080     # 33 wire checks with c
 
 Suites: `engine` 77, `lod` 45, `protocol` 58, `httpTransport` 40, `remoteDataset` 64,
 `queryValidation` 17, `capabilityGating` 47, `tableCalcs` 51, `workbookBackup` 14,
-`split` 35, `axisSelection` 36, `aggregationMenu` 33, `workbookFile` 85,
+`split` 35, `axisSelection` 36, `aggregationMenu` 33, `workbookFile` 86,
 `calculationDrafts` 23, `referenceLines` 11, `bins` 30, `setsGroups` 27, `forecast` 30,
 `nullCells` 22, `markInference` 7, `axisNesting` 42, `join` 36, `joinSelection` 12,
 `joinAPI` 16, `engineAuth` 30, `dateDimension` 18, `joinAlias` 26, `sizedMarks` 18,
-`parameters` 35, `formulaSyntax` 109.
+`parameters` 38, `formulaSyntax` 109.
 
 Browser harnesses: `verify-ui` 43, `verify-lod` 14, `verify-marks` 29, `verify-viz`
 62, `verify-sort` 15, `verify-treemap` 16, `verify-dashboard` 29, `verify-connect` 104,
 `verify-tablecalc` 14, `verify-split` 16, `verify-measuresplit` 26, `verify-retry` 13,
-`verify-workbook` 97, `verify-test-set` 28, `verify-auth` 50, `verify-parameters` 52,
+`verify-workbook` 97, `verify-test-set` 28, `verify-auth` 50, `verify-parameters` 56,
 `verify-join` 38
 (conditional: needs an engine seeded with `Sales` + `RegionAttr`, and
 `PLATEAU_ENGINE_USER`/`PLATEAU_ENGINE_PASSWORD` when it requires auth; otherwise it
@@ -1440,10 +1462,10 @@ is worth showing.
 
 ## 11. Provenance
 
-76 commits in total. The latest eight are the 2026-11-30 takeover (`bda39ab`), its
+77 commits in total. The latest nine are the 2026-11-30 takeover (`bda39ab`), its
 docs follow-up (`48d7454`), the heat-map colour-scale change, the sized-point marks,
 workbook parameters, the parameter-selector/conditional-without-ELSE follow-up, the
-formula-syntax suite and literal-conditional folding; the history before them is
-described by earlier sessions' commit messages, which record what went wrong as well
-as what was built — including four test mistakes and one place where a fix was worse
-than the bug.
+formula-syntax suite, literal-conditional folding and the parameter display-label /
+inspector refresh; the history before them is described by earlier sessions' commit
+messages, which record what went wrong as well as what was built — including four test
+mistakes and one place where a fix was worse than the bug.

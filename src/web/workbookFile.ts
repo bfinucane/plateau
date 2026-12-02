@@ -23,6 +23,7 @@
 import type { Aggregation, CellValue, Filter } from './api';
 import { calculationKey, type WorkbookCalculation } from './calculations';
 import type { WorkbookParameter } from './parameters';
+import { normaliseLabels } from './parameters';
 import type { WorkbookSet } from './sets';
 import type { TableCalculation, TableCalcSpec } from './tableCalcs';
 import { TABLE_CALC_META } from './tableCalcs';
@@ -704,7 +705,24 @@ function normaliseParameters(value: unknown, warnings: string[]): WorkbookParame
           `Parameter "${name}" had a value outside its list; the first value is used.`,
         );
       }
-      parameter = { id, name, type, value: current, allowed };
+      const labels = normaliseLabels(
+        isRecord(entry.labels)
+          ? Object.fromEntries(
+              Object.entries(entry.labels).filter(
+                (pair): pair is [string, string] => typeof pair[1] === 'string',
+              ),
+            )
+          : undefined,
+        allowed,
+      );
+      parameter = {
+        id,
+        name,
+        type,
+        value: current,
+        allowed,
+        ...(labels ? { labels } : {}),
+      };
     }
 
     ids.add(id);

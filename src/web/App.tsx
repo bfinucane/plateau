@@ -508,15 +508,34 @@ export function App() {
   }, [state.workbook, restoreOk, markSaved]);
 
   // --- inspector ---------------------------------------------------------
+  /*
+   * The inspected field is a snapshot taken when it was double-clicked. When a
+   * calculated field is re-registered (a parameter changed, a formula was edited),
+   * that snapshot is stale: the preview would be fetched from the old column and
+   * the pane would keep showing the old values until the field was re-selected.
+   * Resolve the CURRENT column from the dataset on every update and key the preview
+   * on it, so the pane follows the field.
+   */
+  const inspectedColumn = useMemo(
+    () =>
+      inspectedField
+        ? (state.dataset?.columns.find((column) => column.name === inspectedField.name) ?? null)
+        : null,
+    [inspectedField, state.dataset],
+  );
+
   useEffect(() => {
-    if (!inspectedField || !state.activeDatasetId) return;
+    if (!inspectedColumn || !state.activeDatasetId) {
+      setInspectedValues([]);
+      return;
+    }
     let cancelled = false;
 
     (async () => {
       try {
         const response = await fetchPreview(state.activeDatasetId!, 400);
         if (cancelled) return;
-        const index = response.columns.indexOf(inspectedField.name);
+        const index = response.columns.indexOf(inspectedColumn.name);
         if (index === -1) {
           setInspectedValues([]);
           return;
@@ -545,7 +564,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [inspectedField, state.activeDatasetId]);
+  }, [inspectedColumn, state.activeDatasetId]);
 
   // --- drag and drop -----------------------------------------------------
   const handleDropPayload = useCallback(
@@ -1459,24 +1478,29 @@ export function App() {
                   Double-click a field in the Data pane to inspect its distinct values.
                 </p>
               )}
-              {inspectedField && (
+              {inspectedField && !inspectedColumn && (
+                <p className="empty-note">
+                  This field is no longer available in the active data source.
+                </p>
+              )}
+              {inspectedColumn && (
                 <>
-                  <h3 className="inspector-title">{inspectedField.label}</h3>
+                  <h3 className="inspector-title">{inspectedColumn.label}</h3>
                   <dl className="inspector-stats">
-                    <div><dt>Type</dt><dd>{inspectedField.logicalType}</dd></div>
-                    <div><dt>Role</dt><dd>{inspectedField.kind}</dd></div>
-                    <div><dt>Distinct</dt><dd>{inspectedField.cardinality.toLocaleString()}</dd></div>
-                    <div><dt>Nulls</dt><dd>{inspectedField.nullCount.toLocaleString()}</dd></div>
-                    {inspectedField.min !== null && (
-                      <div><dt>Min</dt><dd>{inspectedField.min.toLocaleString()}</dd></div>
+                    <div><dt>Type</dt><dd>{inspectedColumn.logicalType}</dd></div>
+                    <div><dt>Role</dt><dd>{inspectedColumn.kind}</dd></div>
+                    <div><dt>Distinct</dt><dd>{inspectedColumn.cardinality.toLocaleString()}</dd></div>
+                    <div><dt>Nulls</dt><dd>{inspectedColumn.nullCount.toLocaleString()}</dd></div>
+                    {inspectedColumn.min !== null && (
+                      <div><dt>Min</dt><dd>{inspectedColumn.min.toLocaleString()}</dd></div>
                     )}
-                    {inspectedField.max !== null && (
-                      <div><dt>Max</dt><dd>{inspectedField.max.toLocaleString()}</dd></div>
+                    {inspectedColumn.max !== null && (
+                      <div><dt>Max</dt><dd>{inspectedColumn.max.toLocaleString()}</dd></div>
                     )}
                   </dl>
 
-                  {inspectedField.formula && (
-                    <pre className="inspector-formula">{inspectedField.formula}</pre>
+                  {inspectedColumn.formula && (
+                    <pre className="inspector-formula">{inspectedColumn.formula}</pre>
                   )}
 
                   <h4 className="inspector-subtitle">Most frequent values</h4>

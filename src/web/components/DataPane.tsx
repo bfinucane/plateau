@@ -8,6 +8,7 @@ import type { CellValue, ColumnInfo } from './../api';
 import { setDragPayload } from './../dnd';
 import { memberColumns, type WorkbookSet } from '../sets';
 import type { WorkbookParameter } from '../parameters';
+import { parameterOptionLabel } from '../parameters';
 
 interface DataPaneProps {
   columns: ColumnInfo[];
@@ -494,8 +495,8 @@ function ParameterRow({ parameter, onEdit, onDelete, onValue }: ParameterRowProp
               title="Current value"
             >
               {(parameter.allowed ?? []).map((value) => (
-                <option key={value} value={value}>
-                  {value}
+                <option key={value} value={value} title={value}>
+                  {parameterOptionLabel(parameter, value)}
                 </option>
               ))}
             </select>

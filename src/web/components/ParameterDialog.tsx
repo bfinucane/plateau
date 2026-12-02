@@ -11,6 +11,8 @@ import { useState } from 'react';
 import {
   coerceParameterValue,
   createParameter,
+  normaliseLabels,
+  parameterOptionLabel,
   parameterProblem,
   type ParameterType,
   type WorkbookParameter,
@@ -44,6 +46,19 @@ function listValues(text: string): string[] {
   return values;
 }
 
+/** Parses `value=label` lines; only labels for an allowed value are kept. */
+function labelMap(text: string, allowed: string[]): Record<string, string> | undefined {
+  const labels: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const at = line.indexOf('=');
+    if (at < 0) continue;
+    const value = line.slice(0, at).trim();
+    const label = line.slice(at + 1).trim();
+    if (value && label) labels[value] = label;
+  }
+  return normaliseLabels(labels, allowed);
+}
+
 export function ParameterDialog({
   existing,
   parameters,
@@ -65,11 +80,19 @@ export function ParameterDialog({
   const [allowedText, setAllowedText] = useState(
     existing?.type === 'list' ? (existing.allowed ?? []).join('\n') : '',
   );
+  const [labelsText, setLabelsText] = useState(
+    existing?.type === 'list' && existing.labels
+      ? Object.entries(existing.labels)
+          .map(([value, label]) => `${value}=${label}`)
+          .join('\n')
+      : '',
+  );
   const [listValue, setListValue] = useState(
     existing?.type === 'list' ? String(existing.value ?? '') : '',
   );
 
   const allowed = listValues(allowedText);
+  const labels = type === 'list' ? labelMap(labelsText, allowed) : undefined;
   const currentValue = (() => {
     if (type === 'number') {
       const numeric = Number(numberText);
@@ -87,7 +110,9 @@ export function ParameterDialog({
     name: name.trim(),
     type,
     value: currentValue,
-    ...(type === 'list' ? { allowed } : {}),
+    ...(type === 'list'
+      ? { allowed, ...(labels ? { labels } : {}) }
+      : {}),
   };
   const problem = parameterProblem(candidate, parameters);
 
@@ -175,6 +200,18 @@ export function ParameterDialog({
               </label>
             )}
 
+            {type === 'list' && (
+              <label className="calc-field">
+                <span>Display labels (optional, value=label per line)</span>
+                <textarea
+                  rows={3}
+                  value={labelsText}
+                  onChange={(event) => setLabelsText(event.target.value)}
+                  placeholder={'1=Sales\n2=Quantity'}
+                />
+              </label>
+            )}
+
             <div className="calc-field">
               <span>Current value</span>
               {type === 'number' && (
@@ -209,8 +246,8 @@ export function ParameterDialog({
                 >
                   {allowed.length === 0 && <option value="">No values yet</option>}
                   {allowed.map((value) => (
-                    <option key={value} value={value}>
-                      {value}
+                    <option key={value} value={value} title={value}>
+                      {parameterOptionLabel(candidate, value)}
                     </option>
                   ))}
                 </select>

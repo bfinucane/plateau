@@ -123,7 +123,7 @@ function fixture(): WorkbookState {
     ],
     parameters: [
       { id: 'param-target', name: 'Target', type: 'number', value: 1000 },
-      { id: 'param-region', name: 'Focus region', type: 'list', value: 'West', allowed: ['West', 'East'] },
+      { id: 'param-region', name: 'Focus region', type: 'list', value: 'West', allowed: ['West', 'East'], labels: { West: 'Western', East: 'Eastern' } },
     ],
   };
 }
@@ -180,6 +180,10 @@ section('A round trip loses nothing');
       workbook.parameters[1]?.value === 'West' &&
       JSON.stringify(workbook.parameters[1]?.allowed) === JSON.stringify(['West', 'East']),
     JSON.stringify(workbook.parameters));
+  check('list display labels survive',
+    workbook.parameters[1]?.labels?.West === 'Western' &&
+      workbook.parameters[1]?.labels?.East === 'Eastern',
+    JSON.stringify(workbook.parameters[1]?.labels));
   check('dashboards survive with their panels',
     workbook.dashboards.length === 1 && workbook.dashboards[0].panels.length === 2,
     JSON.stringify(workbook.dashboards.map((dashboard) => dashboard.panels.length)));

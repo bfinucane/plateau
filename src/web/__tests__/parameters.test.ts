@@ -10,6 +10,7 @@ import {
   coerceParameterValue,
   formulaReferencesParameter,
   parameterLiteral,
+  parameterOptionLabel,
   parameterProblem,
   quoteFormulaString,
   referencedParameterNames,
@@ -200,6 +201,26 @@ section('A list parameter folds a measure selector to the chosen branch');
     resolveAndFoldFormula('[Sales] + 1', []) === '[Sales] + 1');
   check('a syntax error is returned for the server to report',
     resolveAndFoldFormula('IF', [pickList]) === 'IF');
+
+  const labelled: WorkbookParameter = {
+    ...pickList,
+    labels: { '1': 'Sales', '2': 'Quantity' },
+  };
+  check('a display label is used for the control',
+    parameterOptionLabel(labelled, '1') === 'Sales' &&
+      parameterOptionLabel(labelled, '9') === '9',
+    `${parameterOptionLabel(labelled, '1')} / ${parameterOptionLabel(labelled, '9')}`);
+  check('a display label never changes the substituted literal',
+    parameterLiteral(labelled) === "'1'", String(parameterLiteral(labelled)));
+  check('labels do not change the folded selector',
+    resolveAndFoldFormula(
+      "CASE [Pick] WHEN '2' THEN SUM([Sales]) ELSE SUM([Quantity]) END",
+      [{ ...labelled, value: '2' }],
+    ) === 'SUM([Sales])',
+    resolveAndFoldFormula(
+      "CASE [Pick] WHEN '2' THEN SUM([Sales]) ELSE SUM([Quantity]) END",
+      [{ ...labelled, value: '2' }],
+    ));
 }
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

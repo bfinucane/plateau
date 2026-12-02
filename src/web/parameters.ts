@@ -30,6 +30,11 @@ export interface WorkbookParameter {
   value: CellValue;
   /** Allowed values for a list parameter. */
   allowed?: string[];
+  /**
+   * Optional display labels for a list (internal value -> text in the control).
+   * The label is presentation only: formulas and the wire use the internal value.
+   */
+  labels?: Record<string, string>;
 }
 
 let parameterCounter = 0;
@@ -57,6 +62,27 @@ export function parameterByName(
   name: string,
 ): WorkbookParameter | undefined {
   return parameters.find((parameter) => sameName(parameter.name, name));
+}
+
+/** What a list control shows for a value; the internal value is unchanged. */
+export function parameterOptionLabel(parameter: WorkbookParameter, value: string): string {
+  const label = parameter.labels?.[value];
+  return label && label.trim() ? label : value;
+}
+
+/** Keeps only labels for allowed values, with non-empty display text. */
+export function normaliseLabels(
+  labels: Record<string, string> | undefined,
+  allowed: string[],
+): Record<string, string> | undefined {
+  if (!labels) return undefined;
+  const cleaned: Record<string, string> = {};
+  for (const [value, label] of Object.entries(labels)) {
+    if (allowed.includes(value) && typeof label === 'string' && label.trim()) {
+      cleaned[value] = label.trim();
+    }
+  }
+  return Object.keys(cleaned).length > 0 ? cleaned : undefined;
 }
 
 /** Quotes a value as a Plateau formula string literal (doubled quote escapes). */
