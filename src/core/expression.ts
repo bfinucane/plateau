@@ -496,7 +496,9 @@ class Parser {
   }
 
   /** IF cond THEN a [ELSEIF cond THEN b]* [ELSE c] END */  private parseIf(): AstNode {
-    this.expect('ident', 'IF');
+    // `parsePrimary` matched IF case-insensitively, so consume it rather than
+    // requiring the literal "IF" (lowercase `if` is a legal formula).
+    this.next();
     const branches: { condition: AstNode; result: AstNode }[] = [];
 
     const firstCondition = this.parseExpression();
@@ -527,7 +529,8 @@ class Parser {
 
   /** CASE expr WHEN v THEN r [...] [ELSE d] END  (also CASE WHEN cond THEN r ... END) */
   private parseCase(): AstNode {
-    this.expect('ident', 'CASE');
+    // Matched case-insensitively by `parsePrimary`; `case` is a legal spelling.
+    this.next();
     const isConditionalForm = this.isKeyword('WHEN');
     const subject = isConditionalForm ? null : this.parseExpression();
 

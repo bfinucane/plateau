@@ -13,9 +13,9 @@ below was measured, not remembered.
 
 | | |
 |---|---|
-| Commits | 74 total; takeover `bda39ab`, heat-map palettes, sized points and parameters on top; tree clean |
+| Commits | 75 total; takeover `bda39ab`, heat-map palettes, sized points, parameters and the formula-syntax suite on top; tree clean |
 | Source | 77 files in `src/`, ~31,000 lines |
-| Unit tests | **978 checks**, 29 suites, all passing |
+| Unit tests | **1078 checks**, 30 suites, all passing |
 | Browser tests | **597 checks**, 16 harnesses, all passing; `verify-join` is conditional (38 checks) |
 | Engine wire | `scripts/verify-engine.mjs`: **33 checks** with credentials; 10 public + 1 skip without |
 | Contract | **suite contract v1**, pinned 2026-10-28, **Tier T2**, T4 not adopted |
@@ -1265,6 +1265,37 @@ running 5180 process must be restarted to load it. Deferred: parameters in filte
 reference lines, titles and dashboard actions; date parameters; multi-value list
 selection.
 
+### 8.34 Formula-syntax regression suite (2026-12-02)
+
+The CASE-without-ELSE crash and the lowercase-keyword bug were both things a formula
+can do while still "parsing". The new `formulaSyntax` suite (100 checks) pins the syntax
+layer:
+
+- **20 valid formulas** — IF/ELSEIF/ELSE, simple and searched CASE, no-ELSE, nested,
+  lowercase, comments, doubled-quote strings, LODs and unknown functions — must parse,
+  and **every exported AST walker** (field references, aggregate slots, function names,
+  aggregate calls, bare fields, `containsAggregate`, `containsLod`, LOD nodes) must run
+  over the AST without throwing. That is the regression net for
+  `otherwise: null`-style dereferences.
+- **Classification table** — aggregate vs row-level and bare fields, including the
+  operator's row-level `CASE ... THEN [Sales]` (refused on a remote engine) and the
+  aggregate form that pushes down.
+- **19 malformed formulas** — missing END/THEN, empty CASE, unclosed brackets, strings
+  or braces, empty field reference, bad LOD keyword/colon/comma, trailing input and
+  unexpected EOF — each must be a `FormulaError` with the expected message, never a
+  `TypeError`.
+- **Evaluation** — a conditional without ELSE returns null (not a crash and not zero),
+  plus ELSEIF, nested, CASE, aggregate conditions and an unmatched aggregate CASE.
+- **Vocabulary** — IF/SUM/LEFT reporting, bare vs aggregate fields and the
+  `AggregateCall` shape.
+
+Found and fixed: `parseIf`/`parseCase` consumed the keyword with a case-sensitive
+`expect('ident', 'IF'/'CASE')` even though `parsePrimary` matched it case-insensitively,
+so lowercase `if`/`case` failed. Both now consume with `next()`. Evidence: unit
+**1078 / 30**, typecheck clean; the client bundle is unchanged (the parser is
+server/test-side), so the running 5180 server needs a restart to load the parser fix
+along with the earlier server fixes.
+
 ---
 
 ## 9. Traps
@@ -1345,7 +1376,7 @@ selection.
 
 ```powershell
 cd tableau-clone
-node scripts/test.mjs                                   # 978 unit checks
+node scripts/test.mjs                                   # 1078 unit checks
 npm run test:server                                     # terminal 2: test fixture on :5177
 node e2e/verify-ui.mjs http://127.0.0.1:5177/ "C:/Program Files/Google/Chrome/Application/chrome.exe"
 node scripts/verify-engine.mjs http://127.0.0.1:8080     # 33 wire checks with credentials; 10 + skip without
@@ -1357,7 +1388,7 @@ Suites: `engine` 77, `lod` 45, `protocol` 58, `httpTransport` 40, `remoteDataset
 `calculationDrafts` 23, `referenceLines` 11, `bins` 30, `setsGroups` 27, `forecast` 30,
 `nullCells` 22, `markInference` 7, `axisNesting` 42, `join` 36, `joinSelection` 12,
 `joinAPI` 16, `engineAuth` 30, `dateDimension` 18, `joinAlias` 26, `sizedMarks` 18,
-`parameters` 28.
+`parameters` 28, `formulaSyntax` 100.
 
 Browser harnesses: `verify-ui` 43, `verify-lod` 14, `verify-marks` 29, `verify-viz`
 62, `verify-sort` 15, `verify-treemap` 16, `verify-dashboard` 29, `verify-connect` 104,
@@ -1378,9 +1409,9 @@ is worth showing.
 
 ## 11. Provenance
 
-74 commits in total. The latest six are the 2026-11-30 takeover (`bda39ab`), its
+75 commits in total. The latest seven are the 2026-11-30 takeover (`bda39ab`), its
 docs follow-up (`48d7454`), the heat-map colour-scale change, the sized-point marks,
-workbook parameters and the parameter-selector/conditional-without-ELSE follow-up;
-the history before them is described by earlier sessions' commit messages, which
-record what went wrong as well as what was built — including four test mistakes and
-one place where a fix was worse than the bug.
+workbook parameters, the parameter-selector/conditional-without-ELSE follow-up and
+the formula-syntax suite; the history before them is described by earlier sessions'
+commit messages, which record what went wrong as well as what was built — including
+four test mistakes and one place where a fix was worse than the bug.

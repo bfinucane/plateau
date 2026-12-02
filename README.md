@@ -390,7 +390,7 @@ npm run serve    # http://127.0.0.1:5177
 ### Verifying it works
 
 ```bash
-npm test         # 978 unit checks, 29 suites
+npm test         # 1078 unit checks, 30 suites
 npm run typecheck
 ```
 
@@ -460,7 +460,7 @@ writes nothing. If the engine requires authentication it checks the 401 first, t
 skips the protected checks unless `PLATEAU_ENGINE_USER` and `PLATEAU_ENGINE_PASSWORD`
 are set — a skip is reported, never counted as a pass.
 
-Total: **1608 checks** — 978 unit, 597 browser (16 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
+Total: **1708 checks** — 1078 unit, 597 browser (16 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
 
 | Unit suite | Checks | Covers |
 | --- | --- | --- |
@@ -492,6 +492,7 @@ Total: **1608 checks** — 978 unit, 597 browser (16 harnesses; `verify-join` is
 | date dimension | 18 | date typing, granularity, gated `datePart`, range filters, measure-cube roll-up |
 | join aliases | 26 | symmetric qualified names, used-attribute projection, capability gating |
 | parameters | 28 | literals, quoted-string safety, name/value validation, dependency detection |
+| formula syntax | 100 | IF/CASE forms, every AST walker, aggregate vs row-level classification, no-ELSE evaluation |
 | sized marks | 18 | Circle/Square point area from a measure on Size, colour split, clustered measures, reference lines |
 
 Both browser and transport suites run against the real thing — a loopback HTTP
@@ -803,7 +804,7 @@ them as zeros — a trend line fitted through `(0, 0)` looks reasonable and is w
   trend projection, not a statistical model — the engine is not asked to forecast.
 - A 14-sheet starter test set that renders every mark family, checked sheet-by-sheet
   in the browser
-- 1608 checks green (978 unit, 597 browser; `verify-join` is conditional)
+- 1708 checks green (1078 unit, 597 browser; `verify-join` is conditional)
 
 ### Connecting to an engine
 
