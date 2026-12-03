@@ -188,6 +188,23 @@ inspector, not the aggregate result. To see a calculation's result on the sheet,
 place the calculated measure on a shelf — with no dimensions it is a single value,
 and the **Text** mark renders it as a cell.
 
+### Hierarchies and drill paths
+
+A **hierarchy** is an ordered list of dimensions. Create one under **Hierarchies** in
+the data pane (at least two levels); its levels appear beneath it:
+
+![A Product hierarchy and its levels](docs/screenshots/76-hierarchy-levels.png)
+
+Drag the hierarchy — or one of its levels — to a shelf. It becomes one pill that
+groups by the current level, and the pill's **−/+** buttons drill up and down. The
+workbook remembers the level, so a saved sheet reopens where it was left.
+
+![A hierarchy pill drilled down to Sub-Category](docs/screenshots/77-hierarchy-drill.png)
+
+A hierarchy is a view grouping, not a physical column: the query groups by the active
+level, so drilling issues a normal grouping query. Editing the hierarchy refreshes the
+pills that use it; deleting it leaves those pills as plain fields.
+
 The remaining marks:
 
 ![Monthly trend](docs/screenshots/03-line-monthly.png)
@@ -413,7 +430,7 @@ npm run serve    # http://127.0.0.1:5177
 ### Verifying it works
 
 ```bash
-npm test         # 1098 unit checks, 30 suites
+npm test         # 1117 unit checks, 31 suites
 npm run typecheck
 ```
 
@@ -469,6 +486,7 @@ node e2e/verify-test-set.mjs   # 28 checks: opens workbooks/test-set.json, rende
 node e2e/verify-join.mjs       # 38 checks: joins against a SEEDED engine (Sales + RegionAttr); skips without one, and without credentials on an auth engine
 node e2e/verify-auth.mjs       # 50 checks: authRequired gate, login, bearer on every call, expiry re-sign-in, sign-out, no token in the browser
 node e2e/verify-parameters.mjs # 56 checks: parameter control, calculated-field use, value change, reload, measure selectors (number and list), rename/delete refusal
+node e2e/verify-hierarchies.mjs # 22 checks: create a hierarchy, place it, drill down/up, reload at the same level
 node e2e/capture-marks.mjs     # regenerates heat map / waterfall / scatter screenshots
 # Real-engine smoke test: read-only wire checks against a running engine
 node scripts/verify-engine.mjs http://127.0.0.1:8080
@@ -483,7 +501,7 @@ writes nothing. If the engine requires authentication it checks the 401 first, t
 skips the protected checks unless `PLATEAU_ENGINE_USER` and `PLATEAU_ENGINE_PASSWORD`
 are set — a skip is reported, never counted as a pass.
 
-Total: **1743 checks** — 1098 unit, 612 browser (16 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
+Total: **1784 checks** — 1117 unit, 634 browser (17 harnesses; `verify-join` is conditional), plus 33 real-engine wire checks.
 
 | Unit suite | Checks | Covers |
 | --- | --- | --- |
@@ -499,7 +517,7 @@ Total: **1743 checks** — 1098 unit, 612 browser (16 harnesses; `verify-join` i
 | split | 35 | partitioning, ordering, refusals |
 | axis selection | 36 | dimensions beat measures; panel fields skipped; nesting to any depth |
 | capability menus | 33 | aggregations, filter operators and per-scope lists, never lying about the current value |
-| workbook file | 86 | round trip, hand-authored files, refusals, repairs, calculation drafts, reference lines, sets, forecasts, parameters, workbook-owned connections/data sources |
+| workbook file | 90 | round trip, hand-authored files, refusals, repairs, calculation drafts, reference lines, sets, forecasts, parameters, workbook-owned connections/data sources |
 | calculation drafts | 23 | identity, dataset binding, missing-on-server planning |
 | reference lines | 11 | value axis, horizontal orientation, marks without a value axis |
 | bins | 30 | bin arithmetic evaluated per row, width validation, suggestions, offered fields |
@@ -515,6 +533,7 @@ Total: **1743 checks** — 1098 unit, 612 browser (16 harnesses; `verify-join` i
 | date dimension | 18 | date typing, granularity, gated `datePart`, range filters, measure-cube roll-up |
 | join aliases | 26 | symmetric qualified names, used-attribute projection, capability gating |
 | parameters | 38 | literals, quoted-string safety, name/value validation, dependency detection |
+| hierarchies | 15 | ordered levels, drill up/down clamping, workbook reconciliation |
 | formula syntax | 109 | IF/CASE forms, every AST walker, aggregate vs row-level classification, no-ELSE evaluation |
 | sized marks | 18 | Circle/Square point area from a measure on Size, colour split, clustered measures, reference lines |
 
@@ -827,7 +846,7 @@ them as zeros — a trend line fitted through `(0, 0)` looks reasonable and is w
   trend projection, not a statistical model — the engine is not asked to forecast.
 - A 14-sheet starter test set that renders every mark family, checked sheet-by-sheet
   in the browser
-- 1743 checks green (1098 unit, 612 browser; `verify-join` is conditional)
+- 1784 checks green (1117 unit, 634 browser; `verify-join` is conditional)
 
 ### Connecting to an engine
 

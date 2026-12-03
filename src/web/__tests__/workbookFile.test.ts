@@ -121,6 +121,14 @@ function fixture(): WorkbookState {
       { id: 'set-furniture', name: 'Furniture only', field: 'Category', members: ['Furniture'] },
       { id: 'set-west', name: 'West and South', field: 'Region', members: ['West', 'South'] },
     ],
+    hierarchies: [
+      {
+        id: 'hier-product',
+        name: 'Product',
+        dataset: 'Sample - Superstore',
+        fields: ['Category', 'Sub-Category', 'Product Name'],
+      },
+    ],
     parameters: [
       { id: 'param-target', name: 'Target', type: 'number', value: 1000 },
       { id: 'param-region', name: 'Focus region', type: 'list', value: 'West', allowed: ['West', 'East'], labels: { West: 'Western', East: 'Eastern' } },
@@ -184,6 +192,11 @@ section('A round trip loses nothing');
     workbook.parameters[1]?.labels?.West === 'Western' &&
       workbook.parameters[1]?.labels?.East === 'Eastern',
     JSON.stringify(workbook.parameters[1]?.labels));
+  check('hierarchies survive with their ordered levels',
+    workbook.hierarchies[0]?.name === 'Product' &&
+      JSON.stringify(workbook.hierarchies[0]?.fields) ===
+        JSON.stringify(['Category', 'Sub-Category', 'Product Name']),
+    JSON.stringify(workbook.hierarchies));
   check('dashboards survive with their panels',
     workbook.dashboards.length === 1 && workbook.dashboards[0].panels.length === 2,
     JSON.stringify(workbook.dashboards.map((dashboard) => dashboard.panels.length)));
@@ -662,6 +675,71 @@ section('Workbook-owned connections and data sources');
     legacy.workbook.connections?.length === 0 &&
       legacy.workbook.dataSources?.length === 0 &&
       legacy.workbook.activeDataSourceId === null);
+}
+
+section('Drill paths are reconciled against their hierarchy');
+
+{
+  const parsed = parseWorkbookFile(
+    JSON.stringify({
+      hierarchies: [
+        {
+          id: 'h1',
+          name: 'Product',
+          dataset: 'ds',
+          fields: ['Category', 'Sub-Category'],
+        },
+      ],
+      sheets: [
+        {
+          name: 'P',
+          shelves: {
+            columns: [
+              {
+                field: 'Sub-Category',
+                kind: 'dimension',
+                hierarchyId: 'h1',
+                hierarchyLevel: 1,
+                hierarchyName: 'Old',
+                hierarchyFields: ['Old'],
+              },
+            ],
+          },
+        },
+      ],
+    }),
+  );
+  const encoding = parsed.workbook.sheets[0].shelves.columns[0];
+  check('the path snapshot is refreshed from the hierarchy',
+    encoding.hierarchyName === 'Product' &&
+      JSON.stringify(encoding.hierarchyFields) === JSON.stringify(['Category', 'Sub-Category']),
+    JSON.stringify(encoding));
+  check('the active level is the stored level',
+    encoding.hierarchyLevel === 1 && encoding.field === 'Sub-Category',
+    `${encoding.hierarchyLevel} / ${encoding.field}`);
+}
+
+{
+  const parsed = parseWorkbookFile(
+    JSON.stringify({
+      sheets: [
+        {
+          name: 'P',
+          shelves: {
+            columns: [
+              { field: 'Region', kind: 'dimension', hierarchyId: 'missing', hierarchyLevel: 0 },
+            ],
+          },
+        },
+      ],
+    }),
+  );
+  const encoding = parsed.workbook.sheets[0].shelves.columns[0];
+  check('a missing hierarchy demotes the pill to a plain field',
+    encoding.hierarchyId === undefined &&
+      encoding.field === 'Region' &&
+      parsed.warnings.some((warning) => /hierarchy is missing/.test(warning)),
+    JSON.stringify({ encoding, warnings: parsed.warnings }));
 }
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

@@ -176,7 +176,7 @@ export interface ReferenceLine {
 export interface Encoding {
   /** Stable id so the same field can appear on two shelves. */
   id: string;
-  /** Field name in the dataset. */
+  /** Field name in the dataset. For a hierarchy path, the ACTIVE level's field. */
   field: string;
   kind: 'dimension' | 'measure';
   aggregation?: Aggregation;
@@ -191,6 +191,66 @@ export interface Encoding {
    * Dimension encodings ignore it.
    */
   tableCalc?: TableCalcSpec;
+  /**
+   * A drill path through a workbook hierarchy.
+   *
+   * `field` is the active level; these carry the path so the pill can drill up and
+   * down without a workbook lookup, and survive a save/load. The workbook
+   * hierarchy remains the source of truth: loading reconciles these fields.
+   */
+  hierarchyId?: string;
+  hierarchyName?: string;
+  hierarchyFields?: string[];
+  hierarchyLevel?: number;
+}
+
+/** An ordered drill path over dimensions of one data source. */
+export interface WorkbookHierarchy {
+  id: string;
+  name: string;
+  /** Dataset name (and engine URL when remote), like a calculation draft. */
+  dataset: string;
+  engineUrl?: string;
+  /** Levels, outermost first. */
+  fields: string[];
+}
+
+let hierarchyCounter = 0;
+
+export function createHierarchy(
+  name: string,
+  dataset: string,
+  fields: string[],
+  engineUrl?: string,
+): WorkbookHierarchy {
+  hierarchyCounter += 1;
+  return {
+    id: `hierarchy-${hierarchyCounter}-${Math.random().toString(36).slice(2, 7)}`,
+    name,
+    dataset,
+    fields,
+    ...(engineUrl ? { engineUrl } : {}),
+  };
+}
+
+/**
+ * Moves an encoding one level along its hierarchy.
+ *
+ * Returns the SAME object when the level cannot move, so callers can skip a
+ * dispatch. A missing `hierarchyLevel` is derived from the field's position.
+ */
+export function drillHierarchyEncoding(encoding: Encoding, delta: number): Encoding {
+  const fields = encoding.hierarchyFields;
+  if (!fields || fields.length < 2) return encoding;
+  const current =
+    encoding.hierarchyLevel ?? fields.indexOf(encoding.field);
+  const next = Math.min(fields.length - 1, Math.max(0, current + delta));
+  if (next === current) return encoding;
+  return {
+    ...encoding,
+    field: fields[next],
+    hierarchyLevel: next,
+  };
 }
 
 export interface Sheet {
@@ -351,6 +411,8 @@ export interface WorkbookState {
    * across sheets, and filters created from it are refreshed when it is edited.
    */
   sets: WorkbookSet[];
+  /** Ordered drill paths over this workbook's dimensions. */
+  hierarchies: WorkbookHierarchy[];
   /**
    * Workbook-owned parameters.
    *

@@ -9,6 +9,7 @@ import { setDragPayload } from './../dnd';
 import { memberColumns, type WorkbookSet } from '../sets';
 import type { WorkbookParameter } from '../parameters';
 import { parameterOptionLabel } from '../parameters';
+import type { WorkbookHierarchy } from '../viewModel';
 
 interface DataPaneProps {
   columns: ColumnInfo[];
@@ -37,6 +38,12 @@ interface DataPaneProps {
   onEditParameter: (parameter: WorkbookParameter) => void;
   onDeleteParameter: (parameter: WorkbookParameter) => void;
   onParameterValue: (id: string, value: CellValue) => void;
+  /** Drill paths for the active data source. */
+  hierarchies: WorkbookHierarchy[];
+  onNewHierarchy: () => void;
+  onEditHierarchy: (hierarchy: WorkbookHierarchy) => void;
+  onDeleteHierarchy: (hierarchy: WorkbookHierarchy) => void;
+  onHierarchyClick: (hierarchy: WorkbookHierarchy, level: number) => void;
 }
 
 /** Icon glyph hinting at the field's type, mirroring Tableau's field icons. */
@@ -89,12 +96,18 @@ export function DataPane({
   onEditParameter,
   onDeleteParameter,
   onParameterValue,
+  hierarchies,
+  onNewHierarchy,
+  onEditHierarchy,
+  onDeleteHierarchy,
+  onHierarchyClick,
 }: DataPaneProps) {
   const [showDimensions, setShowDimensions] = useState(true);
   const [showMeasures, setShowMeasures] = useState(true);
   const [showAttributes, setShowAttributes] = useState(true);
   const [showSets, setShowSets] = useState(true);
   const [showParameters, setShowParameters] = useState(true);
+  const [showHierarchies, setShowHierarchies] = useState(true);
   const [contextColumn, setContextColumn] = useState<ColumnInfo | null>(null);
 
   const { dimensions, measures, attributesByKey, orphanAttributes } = useMemo(() => {
@@ -268,6 +281,97 @@ export function DataPane({
                 </Fragment>
               ))}
             </ul>
+          )}
+        </section>
+
+        {/*
+          A hierarchy is an ordered drill path, not a field: it is listed as one row
+          with its levels indented beneath. Dragging or clicking the parent starts at
+          the top level; a level row starts at that level.
+        */}
+        <section className="data-section data-section-hierarchies">
+          <button
+            type="button"
+            className="section-toggle"
+            onClick={() => setShowHierarchies((v) => !v)}
+            aria-expanded={showHierarchies}
+          >
+            <span className="caret">{showHierarchies ? '▾' : '▸'}</span>
+            Hierarchies
+            <span className="count">{hierarchies.length}</span>
+          </button>
+          {showHierarchies && (
+            <>
+              <ul className="field-list">
+                {hierarchies.length === 0 && (
+                  <li className="empty-note">Group dimensions into a drill path.</li>
+                )}
+                {hierarchies.map((hierarchy) => (
+                  <li key={hierarchy.id}>
+                    <div
+                      className="field-row hierarchy-row"
+                      draggable
+                      title={`Drag "${hierarchy.name}" to a shelf, or click to add its top level`}
+                      onDragStart={(event) =>
+                        setDragPayload(event, { type: 'hierarchy', hierarchy })
+                      }
+                      onClick={() => onHierarchyClick(hierarchy, 0)}
+                    >
+                      <span className="field-icon hierarchy-icon">H</span>
+                      <span className="field-name">{hierarchy.name}</span>
+                      <span className="field-badge">{hierarchy.fields.length}</span>
+                      <button
+                        type="button"
+                        className="link-button"
+                        title="Edit hierarchy"
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onEditHierarchy(hierarchy);
+                        }}
+                      >
+                        ✎
+                      </button>
+                      <button
+                        type="button"
+                        className="link-button danger"
+                        title="Delete hierarchy"
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onDeleteHierarchy(hierarchy);
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <ul className="field-list hierarchy-levels">
+                      {hierarchy.fields.map((field, level) => (
+                        <li key={field}>
+                          <div
+                            className="field-row hierarchy-level"
+                            draggable
+                            title={`Drag "${field}" (level ${level + 1} of ${hierarchy.fields.length})`}
+                            onDragStart={(event) =>
+                              setDragPayload(event, { type: 'hierarchy', hierarchy, level })
+                            }
+                            onClick={() => onHierarchyClick(hierarchy, level)}
+                          >
+                            <span className="field-icon hierarchy-level-icon">{level + 1}</span>
+                            <span className="field-name">
+                              {columns.find((column) => column.name === field)?.label ?? field}
+                            </span>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+              <button type="button" className="link-button set-new" onClick={onNewHierarchy}>
+                + New hierarchy
+              </button>
+            </>
           )}
         </section>
 

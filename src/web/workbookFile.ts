@@ -42,6 +42,7 @@ import {
   type WorkbookConnection,
   type WorkbookDataSource,
   type WorkbookFactTable,
+  type WorkbookHierarchy,
   type WorkbookState,
 } from './viewModel';
 
@@ -180,6 +181,23 @@ export function parseWorkbookFile(text: string): ParsedWorkbookFile {
   const calculations = normaliseCalculations(source?.calculations, warnings);
   const sets = normaliseSets(source?.sets, warnings);
   const parameters = normaliseParameters(source?.parameters, warnings);
+  const hierarchies = normaliseHierarchies(source?.hierarchies, warnings);
+  /*
+   * Drill paths carry a snapshot of their hierarchy so a pill can drill without a
+   * lookup. The workbook hierarchy is the source of truth, so refresh the snapshot
+   * here and demote a path whose hierarchy is gone to a plain field.
+   */
+  const reconciledSheets = sheets.map((sheet) => ({
+    ...sheet,
+    shelves: Object.fromEntries(
+      Object.entries(sheet.shelves).map(([shelf, encodings]) => [
+        shelf,
+        (encodings as Encoding[]).map((encoding) =>
+          reconcileHierarchyEncoding(encoding, hierarchies, warnings, sheet.name),
+        ),
+      ]),
+    ) as Sheet['shelves'],
+  }));
   const connections = normaliseConnections(source?.connections, warnings);
   const connectionIds = new Set(connections.map((connection) => connection.id));
   const dataSources = normaliseDataSources(source?.dataSources, connectionIds, warnings);
@@ -200,13 +218,14 @@ export function parseWorkbookFile(text: string): ParsedWorkbookFile {
 
   return {
     workbook: {
-      sheets,
+      sheets: reconciledSheets,
       activeSheetId,
       dashboards,
       view: wantsDashboard ? 'dashboard' : 'sheet',
       activeDashboardId,
       calculations,
       sets,
+      hierarchies,
       parameters,
       connections,
       dataSources,
@@ -618,6 +637,100 @@ function normaliseSets(value: unknown, warnings: string[]): WorkbookSet[] {
  * created and making every reference ambiguous. Values are coerced to the
  * declared type; a list must carry at least one allowed value.
  */
+/**
+ * Workbook hierarchies (ordered drill paths).
+ *
+ * A hierarchy is identified by name in the data pane and by id from a drill path;
+ * levels must be at least two, and empty/duplicate levels are dropped.
+ */
+function normaliseHierarchies(value: unknown, warnings: string[]): WorkbookHierarchy[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    warnings.push('"hierarchies" is not a list, so it was ignored.');
+    return [];
+  }
+
+  const hierarchies: WorkbookHierarchy[] = [];
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  value.forEach((entry, index) => {
+    if (!isRecord(entry)) {
+      warnings.push(`Hierarchy ${index + 1} is not an object, so it was ignored.`);
+      return;
+    }
+    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+    if (!name) {
+      warnings.push(`Hierarchy ${index + 1} has no name, so it was ignored.`);
+      return;
+    }
+    if (names.has(name.toLowerCase())) {
+      warnings.push(`Hierarchy "${name}" is duplicated, so the later one was ignored.`);
+      return;
+    }
+    const dataset = typeof entry.dataset === 'string' ? entry.dataset.trim() : '';
+    if (!dataset) {
+      warnings.push(`Hierarchy "${name}" has no dataset, so it was ignored.`);
+      return;
+    }
+    const fields = Array.isArray(entry.fields)
+      ? [
+          ...new Set(
+            entry.fields
+              .filter((field): field is string => typeof field === 'string' && Boolean(field.trim()))
+              .map((field) => field.trim()),
+          ),
+        ]
+      : [];
+    if (fields.length < 2) {
+      warnings.push(`Hierarchy "${name}" needs at least two levels, so it was ignored.`);
+      return;
+    }
+
+    let id =
+      typeof entry.id === 'string' && entry.id.trim()
+        ? entry.id.trim()
+        : `hierarchy-file-${index + 1}`;
+    if (ids.has(id)) id = `${id}-${index + 1}`;
+    const engineUrl =
+      typeof entry.engineUrl === 'string' && entry.engineUrl.trim()
+        ? entry.engineUrl.trim()
+        : undefined;
+    hierarchies.push({ id, name, dataset, fields, ...(engineUrl ? { engineUrl } : {}) });
+    ids.add(id);
+    names.add(name.toLowerCase());
+  });
+  return hierarchies;
+}
+
+/** Refreshes a drill path's snapshot from its hierarchy, or demotes it. */
+function reconcileHierarchyEncoding(
+  encoding: Encoding,
+  hierarchies: WorkbookHierarchy[],
+  warnings: string[],
+  sheetName: string,
+): Encoding {
+  if (!encoding.hierarchyId) return encoding;
+  const hierarchy = hierarchies.find((entry) => entry.id === encoding.hierarchyId);
+  if (!hierarchy) {
+    warnings.push(
+      `Sheet "${sheetName}" had a drill path whose hierarchy is missing; it is a plain field now.`,
+    );
+    const { hierarchyId, hierarchyName, hierarchyFields, hierarchyLevel, ...rest } = encoding;
+    return rest;
+  }
+  const level = Math.min(
+    Math.max(encoding.hierarchyLevel ?? 0, 0),
+    Math.max(hierarchy.fields.length - 1, 0),
+  );
+  return {
+    ...encoding,
+    hierarchyName: hierarchy.name,
+    hierarchyFields: [...hierarchy.fields],
+    hierarchyLevel: level,
+    field: hierarchy.fields[level] ?? encoding.field,
+  };
+}
+
 function normaliseParameters(value: unknown, warnings: string[]): WorkbookParameter[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) {
@@ -826,6 +939,27 @@ function normaliseEncodings(
       encoding.datePart = entry.datePart as Encoding['datePart'];
     }
     if (entry.sort === 'asc' || entry.sort === 'desc') encoding.sort = entry.sort;
+
+    /*
+     * A drill path is a reference plus a denormalised snapshot. Keep the reference
+     * and whatever snapshot was written; `reconcileHierarchyEncoding` later refreshes
+     * it from the hierarchy or demotes the pill when the hierarchy is gone.
+     */
+    if (typeof entry.hierarchyId === 'string' && entry.hierarchyId.trim()) {
+      encoding.hierarchyId = entry.hierarchyId.trim();
+      if (typeof entry.hierarchyName === 'string' && entry.hierarchyName.trim()) {
+        encoding.hierarchyName = entry.hierarchyName.trim();
+      }
+      if (Array.isArray(entry.hierarchyFields)) {
+        const levels = entry.hierarchyFields
+          .filter((level: unknown): level is string => typeof level === 'string' && Boolean(level.trim()))
+          .map((level: string) => level.trim());
+        if (levels.length >= 2) encoding.hierarchyFields = levels;
+      }
+      if (typeof entry.hierarchyLevel === 'number' && Number.isFinite(entry.hierarchyLevel)) {
+        encoding.hierarchyLevel = Math.max(0, Math.trunc(entry.hierarchyLevel));
+      }
+    }
 
     const tableCalc = normaliseTableCalc(entry.tableCalc, sheetName, warnings);
     if (tableCalc) encoding.tableCalc = tableCalc;

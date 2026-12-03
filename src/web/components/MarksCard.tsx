@@ -54,6 +54,8 @@ interface MarksCardProps {
   onHeatPaletteChange: (palette: number) => void;
   /** A measure sits on Size but the effective mark does not read it. */
   sizeUnused?: boolean;
+  /** Moves a hierarchy pill one level along its drill path. */
+  onDrill?: (encodingId: string, delta: number) => void;
 }
 
 /** Formatting for the reference-line list; the chart formats its own labels. */
@@ -95,6 +97,7 @@ export function MarksCard({
   heatPaletteAvailable,
   onHeatPaletteChange,
   sizeUnused,
+  onDrill,
 }: MarksCardProps) {
   const [lineValue, setLineValue] = useState('');
   const [lineLabel, setLineLabel] = useState('');
@@ -342,6 +345,7 @@ export function MarksCard({
               onDropPayload={onDropPayload}
               onRemove={onRemove}
               onUpdate={onUpdate}
+              onDrill={onDrill}
             />
             {shelf.id === 'size' && sizeUnused && (
               <p className="marks-size-hint">
@@ -364,6 +368,7 @@ interface MarkShelfProps {
   onDropPayload: (shelf: ShelfId, payload: DragPayload, index?: number) => void;
   onRemove: (shelf: ShelfId, encodingId: string) => void;
   onUpdate: (encodingId: string, patch: Partial<Encoding>) => void;
+  onDrill?: (encodingId: string, delta: number) => void;
 }
 
 function MarkShelf({
@@ -375,6 +380,7 @@ function MarkShelf({
   onDropPayload,
   onRemove,
   onUpdate,
+  onDrill,
 }: MarkShelfProps) {
   return (
     <div className="mark-shelf-row">
@@ -410,6 +416,7 @@ function MarkShelf({
               onRemove={() => onRemove(id, encoding.id)}
               onUpdate={(patch) => onUpdate(encoding.id, patch)}
               onDropBefore={(payload, at) => onDropPayload(id, payload, at)}
+              onDrill={onDrill ? (delta) => onDrill(encoding.id, delta) : undefined}
             />
           ))
         )}

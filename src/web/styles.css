@@ -538,6 +538,55 @@ textarea {
   font-size: 11px;
 }
 
+/* Hierarchies: one parent row with indented levels beneath it. */
+.hierarchy-icon {
+  font-weight: 700;
+  color: var(--accent, #2f6fb3);
+}
+
+.hierarchy-levels {
+  margin-left: 18px;
+}
+
+.hierarchy-level-icon {
+  flex-shrink: 0;
+  width: 17px;
+  font-size: 9px;
+  color: var(--text-muted, #7a8390);
+  text-align: center;
+}
+
+.hierarchy-selected {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hierarchy-selected-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.hierarchy-selected-row span {
+  flex: 1;
+}
+
+.hierarchy-field-list {
+  max-height: 180px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 4px;
+}
+
 .field-badge {
   font-size: 9px;
   text-transform: uppercase;
@@ -754,6 +803,35 @@ textarea {
 .pill-remove:hover {
   opacity: 1;
   background: rgba(0, 0, 0, 0.09);
+}
+
+/* Drill up/down on a hierarchy pill. */
+.pill-drill {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 1px;
+}
+
+.pill-drill button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: inherit;
+  opacity: 0.75;
+  font-size: 11px;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.pill-drill button:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.pill-drill button:not(:disabled):hover {
+  opacity: 1;
+  color: var(--accent, #2f6fb3);
 }
 
 .pill-editor {

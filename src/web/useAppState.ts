@@ -49,6 +49,7 @@ import {
   buildQuery,
   createDashboard,
   createSheet,
+  drillHierarchyEncoding,
   isSheetEmpty,
   makeEncoding,
   nextPanelPosition,
@@ -61,6 +62,7 @@ import {
   type ReferenceLine,
   type ShelfId,
   type Sheet,
+  type WorkbookHierarchy,
   type WorkbookState,
 } from './viewModel';
 
@@ -94,6 +96,9 @@ type Action =
   | { type: 'parameter/saved'; parameter: WorkbookParameter }
   | { type: 'parameter/valueChanged'; parameterId: string; value: CellValue }
   | { type: 'parameter/removed'; parameterId: string }
+  | { type: 'hierarchy/saved'; hierarchy: WorkbookHierarchy }
+  | { type: 'hierarchy/removed'; hierarchyId: string }
+  | { type: 'sheet/hierarchyDrill'; sheetId: string; encodingId: string; delta: number }
   | { type: 'sheet/added' }
   | { type: 'sheet/removed'; sheetId: string }
   | { type: 'sheet/selected'; sheetId: string }
@@ -138,6 +143,8 @@ function createInitialWorkbook(): WorkbookState {
     calculations: [],
     // Sets are saved filter definitions; groups are calculated fields, not sets.
     sets: [],
+    // Ordered drill paths over dimensions; levels are plain dimension fields.
+    hierarchies: [],
     // Parameters are named scalars replaced into formulas before the server sees
     // them; the workbook owns the current value.
     parameters: [],
@@ -184,6 +191,46 @@ function mapSheet(
     workbook: {
       ...state.workbook,
       sheets: state.workbook.sheets.map((sheet) => (sheet.id === sheetId ? transform(sheet) : sheet)),
+    },
+  };
+}
+
+function mapSheetEncodings(
+  state: State,
+  sheetId: string,
+  transform: (encoding: Encoding) => Encoding,
+): State {
+  return mapSheet(state, sheetId, (sheet) => ({
+    ...sheet,
+    shelves: Object.fromEntries(
+      Object.entries(sheet.shelves).map(([shelf, encodings]) => [
+        shelf,
+        (encodings as Encoding[]).map(transform),
+      ]),
+    ) as Sheet['shelves'],
+  }));
+}
+
+function mapWorkbookEncodings(
+  state: State,
+  hierarchyId: string,
+  transform: (encoding: Encoding) => Encoding,
+): State {
+  return {
+    ...state,
+    workbook: {
+      ...state.workbook,
+      sheets: state.workbook.sheets.map((sheet) => ({
+        ...sheet,
+        shelves: Object.fromEntries(
+          Object.entries(sheet.shelves).map(([shelf, encodings]) => [
+            shelf,
+            (encodings as Encoding[]).map((encoding) =>
+              encoding.hierarchyId === hierarchyId ? transform(encoding) : encoding,
+            ),
+          ]),
+        ) as Sheet['shelves'],
+      })),
     },
   };
 }
@@ -347,6 +394,57 @@ function reducer(state: State, action: Action): State {
           ),
         },
       };
+
+    case 'hierarchy/saved': {
+      const hierarchy = action.hierarchy;
+      const next = mapWorkbookEncodings(state, hierarchy.id, (encoding) => {
+        const level = Math.min(
+          Math.max(encoding.hierarchyLevel ?? 0, 0),
+          Math.max(hierarchy.fields.length - 1, 0),
+        );
+        return {
+          ...encoding,
+          hierarchyName: hierarchy.name,
+          hierarchyFields: [...hierarchy.fields],
+          hierarchyLevel: level,
+          field: hierarchy.fields[level] ?? encoding.field,
+        };
+      });
+      return {
+        ...next,
+        workbook: {
+          ...next.workbook,
+          hierarchies: [
+            ...next.workbook.hierarchies.filter((entry) => entry.id !== hierarchy.id),
+            hierarchy,
+          ],
+        },
+      };
+    }
+
+    case 'hierarchy/removed': {
+      const next = mapWorkbookEncodings(state, action.hierarchyId, (encoding) => {
+        const { hierarchyId, hierarchyName, hierarchyFields, hierarchyLevel, ...rest } =
+          encoding;
+        return rest;
+      });
+      return {
+        ...next,
+        workbook: {
+          ...next.workbook,
+          hierarchies: next.workbook.hierarchies.filter(
+            (entry) => entry.id !== action.hierarchyId,
+          ),
+        },
+      };
+    }
+
+    case 'sheet/hierarchyDrill':
+      return mapSheetEncodings(state, action.sheetId, (encoding) =>
+        encoding.id === action.encodingId
+          ? drillHierarchyEncoding(encoding, action.delta)
+          : encoding,
+      );
 
     case 'sheet/added': {
       const source =

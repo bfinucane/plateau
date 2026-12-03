@@ -37,6 +37,8 @@ interface PillProps {
    * invent a finer bucket than the member represents.
    */
   dateGranularity?: 'day' | 'month' | 'quarter' | 'year';
+  /** Moves this hierarchy pill one level along its drill path. */
+  onDrill?: (delta: number) => void;
 }
 
 const DATE_PARTS: { value: NonNullable<Encoding['datePart']>; label: string }[] = [
@@ -57,6 +59,7 @@ export function Pill({
   partitionOptions = [],
   aggregations,
   dateGranularity,
+  onDrill,
 }: PillProps) {
   const [editing, setEditing] = useState(false);
 
@@ -93,9 +96,44 @@ export function Pill({
           if (payload) onDropBefore(payload, index);
         }}
         onClick={() => setEditing((v) => !v)}
-        title={`${pillLabel(encoding)} — click to change, drag to move`}
+        title={
+          encoding.hierarchyId
+            ? `${encoding.hierarchyName ?? 'Hierarchy'} · level ${(encoding.hierarchyLevel ?? 0) + 1} of ${encoding.hierarchyFields?.length ?? 1}`
+            : `${pillLabel(encoding)} — click to change, drag to move`
+        }
       >
         <span className="pill-label">{pillLabel(encoding)}</span>
+        {encoding.hierarchyId && (encoding.hierarchyFields?.length ?? 0) > 1 && onDrill && (
+          <span className="pill-drill" onClick={(event) => event.stopPropagation()}>
+            <button
+              type="button"
+              disabled={(encoding.hierarchyLevel ?? 0) <= 0}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDrill(-1);
+              }}
+              aria-label="Drill up"
+              title="Drill up"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              disabled={
+                (encoding.hierarchyLevel ?? 0) >=
+                (encoding.hierarchyFields?.length ?? 1) - 1
+              }
+              onClick={(event) => {
+                event.stopPropagation();
+                onDrill(1);
+              }}
+              aria-label="Drill down"
+              title="Drill down"
+            >
+              +
+            </button>
+          </span>
+        )}
         <button
           type="button"
           className="pill-remove"
@@ -262,6 +300,8 @@ interface ShelfProps {
   partitionOptions?: string[];
   /** Aggregations the active data source implements, when it said. */
   aggregations?: Aggregation[];
+  /** Moves a hierarchy pill one level along its drill path. */
+  onDrill?: (encodingId: string, delta: number) => void;
 }
 
 export function Shelf({
@@ -274,6 +314,7 @@ export function Shelf({
   onUpdate,
   partitionOptions,
   aggregations,
+  onDrill,
 }: ShelfProps) {
   const [hover, setHover] = useState(false);
 
@@ -309,6 +350,7 @@ export function Shelf({
             onDropBefore={(payload, at) => onDropPayload(id, payload, at)}
             partitionOptions={partitionOptions}
             aggregations={aggregations}
+            onDrill={onDrill ? (delta) => onDrill(encoding.id, delta) : undefined}
           />
         ))}
       </div>

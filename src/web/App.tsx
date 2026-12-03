@@ -36,12 +36,14 @@ import {
   type ShelfId,
   type WorkbookConnection,
   type WorkbookDataSource,
+  type WorkbookHierarchy,
   type WorkbookState,
 } from './viewModel';
 import { formulaReferencesParameter, type WorkbookParameter } from './parameters';
 import { ChartView } from './components/ChartView';
 import { BinsDialog } from './components/BinsDialog';
 import { CalculatedFieldDialog } from './components/CalculatedFieldDialog';
+import { HierarchyDialog } from './components/HierarchyDialog';
 import { ParameterDialog } from './components/ParameterDialog';
 import { GroupDialog, SetDialog } from './components/SetsGroupsDialogs';
 import { ConnectionDialog } from './components/ConnectionDialog';
@@ -87,6 +89,9 @@ export function App() {
   const [setDialog, setSetDialog] = useState<{ field?: string; editing?: WorkbookSet } | null>(null);
   const [parameterDialog, setParameterDialog] = useState<{
     existing?: WorkbookParameter;
+  } | null>(null);
+  const [hierarchyDialog, setHierarchyDialog] = useState<{
+    existing?: WorkbookHierarchy;
   } | null>(null);
   const [groupDialog, setGroupDialog] = useState<{ field?: string } | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -265,6 +270,7 @@ export function App() {
           // An older saved workbook predates calculation drafts and sets.
           calculations: saved.calculations ?? [],
           sets: saved.sets ?? [],
+          hierarchies: saved.hierarchies ?? [],
           parameters: saved.parameters ?? [],
           connections: saved.connections ?? [],
           dataSources: saved.dataSources ?? [],
@@ -584,12 +590,40 @@ export function App() {
         return;
       }
 
+      if (payload.type === 'hierarchy') {
+        // A hierarchy is an ordered path of dimensions; `filters` is not a shelf
+        // for one, and a missing level field means workbook and dataset disagree.
+        if (shelf === 'filters') return;
+        const level = Math.min(
+          Math.max(payload.level ?? 0, 0),
+          payload.hierarchy.fields.length - 1,
+        );
+        const field = payload.hierarchy.fields[level];
+        const column = columns.find((entry) => entry.name === field);
+        if (!column) {
+          showStatus(`"${field}" is not a field of ${payload.hierarchy.dataset}.`);
+          return;
+        }
+        dispatch({
+          type: 'sheet/encodingAdded',
+          sheetId: activeSheet.id,
+          shelf,
+          encoding: makeEncoding(column, {
+            hierarchyId: payload.hierarchy.id,
+            hierarchyName: payload.hierarchy.name,
+            hierarchyFields: [...payload.hierarchy.fields],
+            hierarchyLevel: level,
+          }),
+        });
+        return;
+      }
+
       const column = payload.column;
       // Dropping onto an axis shelf keeps the field's natural role.
       const encoding = makeEncoding(column);
       dispatch({ type: 'sheet/encodingAdded', sheetId: activeSheet.id, shelf, encoding });
     },
-    [activeSheet, dispatch],
+    [activeSheet, columns, dispatch, showStatus],
   );
 
   const handleRemoveEncoding = useCallback(
@@ -875,6 +909,76 @@ export function App() {
       showStatus(`Deleted parameter "${parameter.name}"`);
     },
     [dispatch, parameterInUse, showStatus],
+  );
+
+  const saveHierarchy = useCallback(
+    (hierarchy: WorkbookHierarchy) => {
+      dispatch({ type: 'hierarchy/saved', hierarchy });
+      setHierarchyDialog(null);
+      showStatus(`Saved hierarchy "${hierarchy.name}"`);
+    },
+    [dispatch, showStatus],
+  );
+
+  const deleteHierarchy = useCallback(
+    (hierarchy: WorkbookHierarchy) => {
+      if (
+        !window.confirm(
+          `Delete the hierarchy "${hierarchy.name}"? Pills that drilled through it become plain fields.`,
+        )
+      ) {
+        return;
+      }
+      dispatch({ type: 'hierarchy/removed', hierarchyId: hierarchy.id });
+      setHierarchyDialog(null);
+      showStatus(`Deleted hierarchy "${hierarchy.name}"`);
+    },
+    [dispatch, showStatus],
+  );
+
+  /** Click-to-add for a hierarchy level: it carries the drill path with it. */
+  const handleHierarchyClick = useCallback(
+    (hierarchy: WorkbookHierarchy, level: number) => {
+      if (!activeSheet) return;
+      const clamped = Math.min(Math.max(level, 0), hierarchy.fields.length - 1);
+      const field = hierarchy.fields[clamped];
+      const column = columns.find((entry) => entry.name === field);
+      if (!column) {
+        showStatus(`"${field}" is not a field of ${hierarchy.dataset}.`);
+        return;
+      }
+      const target: ShelfId =
+        activeSheet.shelves.columns.length === 0
+          ? 'columns'
+          : activeSheet.shelves.rows.length === 0
+            ? 'rows'
+            : 'columns';
+      dispatch({
+        type: 'sheet/encodingAdded',
+        sheetId: activeSheet.id,
+        shelf: target,
+        encoding: makeEncoding(column, {
+          hierarchyId: hierarchy.id,
+          hierarchyName: hierarchy.name,
+          hierarchyFields: [...hierarchy.fields],
+          hierarchyLevel: clamped,
+        }),
+      });
+    },
+    [activeSheet, columns, dispatch, showStatus],
+  );
+
+  const handleDrillHierarchy = useCallback(
+    (encodingId: string, delta: number) => {
+      if (!activeSheet) return;
+      dispatch({
+        type: 'sheet/hierarchyDrill',
+        sheetId: activeSheet.id,
+        encodingId,
+        delta,
+      });
+    },
+    [activeSheet, dispatch],
   );
 
   const handleExport = useCallback(() => {
@@ -1289,6 +1393,13 @@ export function App() {
             onParameterValue={(id, value) =>
               dispatch({ type: 'parameter/valueChanged', parameterId: id, value })
             }
+            hierarchies={state.workbook.hierarchies.filter(
+              (hierarchy) => hierarchy.dataset === state.dataset?.name,
+            )}
+            onNewHierarchy={() => setHierarchyDialog({})}
+            onEditHierarchy={(hierarchy) => setHierarchyDialog({ existing: hierarchy })}
+            onDeleteHierarchy={deleteHierarchy}
+            onHierarchyClick={handleHierarchyClick}
           />
         )}
 
@@ -1344,6 +1455,7 @@ export function App() {
               onUpdate={handleUpdateEncoding}
               partitionOptions={partitionOptions}
               aggregations={app.allowedAggregations ?? undefined}
+              onDrill={handleDrillHierarchy}
             />
             <Shelf
               id="rows"
@@ -1355,6 +1467,7 @@ export function App() {
               onUpdate={handleUpdateEncoding}
               partitionOptions={partitionOptions}
               aggregations={app.allowedAggregations ?? undefined}
+              onDrill={handleDrillHierarchy}
             />
           </div>
 
@@ -1423,6 +1536,7 @@ export function App() {
                   (activeSheet.shelves.size ?? []).length > 0 &&
                   !['circle', 'square', 'scatter', 'treemap'].includes(effectiveMark(activeSheet))
                 }
+                onDrill={handleDrillHierarchy}
               />
             )}
 
@@ -1718,6 +1832,19 @@ export function App() {
           onSave={saveParameter}
           onDelete={deleteParameter}
           onClose={() => setParameterDialog(null)}
+        />
+      )}
+
+      {hierarchyDialog && (
+        <HierarchyDialog
+          existing={hierarchyDialog.existing}
+          hierarchies={state.workbook.hierarchies}
+          columns={columns}
+          dataset={state.dataset?.name ?? ''}
+          engineUrl={state.dataset?.engineUrl}
+          onSave={saveHierarchy}
+          onDelete={deleteHierarchy}
+          onClose={() => setHierarchyDialog(null)}
         />
       )}
 
